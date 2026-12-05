@@ -285,3 +285,7 @@ python3 tests/run.py
 The tests compile the script and Swift scenarios in a temporary directory. They use fake windows to check argument parsing, exact ID matching, missing private symbols, delayed movement, constrained positions, Accessibility errors, and JSON output. They also cover app field validation, filtering, selection preservation, window ownership changes, centering on displays to the left of and above the primary screen, usable areas, and oversized windows. They do not move real windows or require Accessibility permission.
 
 Window-state scenarios additionally cover minimization, animation waits, timeouts, maximizing on the current monitor, windows spanning screens, size limits, and rejection of unsupported attributes or window states.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
