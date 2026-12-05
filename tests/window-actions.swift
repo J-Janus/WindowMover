@@ -193,3 +193,99 @@ expectError {
 }
 assert(unavailableBeforeAction.writes.isEmpty && actionClock >= 0.75 && actionClock < 0.85)
 diagnostic("PASS: transient AXMinimized failures before/after action, no repeated writes, bounded retries, permanent errors preserved")
+
+let normalFrame = WindowBounds(x: -1100, y: 120, width: 850, height: 620)
+let normalizingTarget = FakeStateTarget()
+normalizingTarget.frame = WindowBounds(x: -1920, y: 25, width: 1920, height: 1000)
+let normalized = try restoreWindowFrame(normalFrame, target: normalizingTarget)
+assert(normalized && normalizingTarget.frame.isNear(normalFrame))
+assert(normalizingTarget.writes == ["size", "position"])
+let constrainedNormalizingTarget = FakeStateTarget()
+constrainedNormalizingTarget.constrainSize = true
+var normalizationClock = 0.0
+let constrainedNormalized = try restoreWindowFrame(normalFrame, target: constrainedNormalizingTarget,
+                                                   now: { normalizationClock }, pause: { normalizationClock += $0 })
+assert(!constrainedNormalized && normalizationClock >= 1 && normalizationClock < 1.1)
+let unsupportedNormalizingTarget = FakeStateTarget()
+unsupportedNormalizingTarget.resizeAllowed = false
+expectError { _ = try restoreWindowFrame(normalFrame, target: unsupportedNormalizingTarget) }
+assert(unsupportedNormalizingTarget.writes.isEmpty)
+let minimizedNormalizingTarget = FakeStateTarget()
+minimizedNormalizingTarget.minimized = true
+expectError { _ = try restoreWindowFrame(normalFrame, target: minimizedNormalizingTarget) }
+assert(minimizedNormalizingTarget.writes.isEmpty)
+let invalidNormalizingTarget = FakeStateTarget()
+expectError {
+    _ = try restoreWindowFrame(WindowBounds(x: 0, y: 0, width: -1, height: 600), target: invalidNormalizingTarget)
+}
+assert(invalidNormalizingTarget.writes.isEmpty)
+diagnostic("PASS: normalization restores saved frame, reports size constraints, rejects invalid/minimized/unsupported windows before writes")
+
+var closePresses = 0
+var closeReads = 0
+var closeClock = 0.0
+let delayedClose = try sendCloseRequest(press: {
+    closePresses += 1
+    return .cannotComplete
+}, isWindowPresent: {
+    closeReads += 1
+    return closeReads < 3
+}, now: { closeClock }, pause: { closeClock += $0 })
+assert(delayedClose == .closed && closePresses == 1 && closeReads == 3)
+for present: Bool? in [true, nil] {
+    closePresses = 0
+    closeClock = 0
+    let pendingClose = try sendCloseRequest(press: {
+        closePresses += 1
+        return .cannotComplete
+    }, isWindowPresent: { present }, now: { closeClock }, pause: { closeClock += $0 })
+    assert(pendingClose == .unconfirmed && closePresses == 1)
+    assert(closeClock >= 1 && closeClock < 1.1)
+}
+let acceptedClose = try sendCloseRequest(press: { .success }, isWindowPresent: {
+    fatalError("An acknowledged request need not probe window state")
+})
+assert(acceptedClose == .submitted)
+for error: AXError in [.actionUnsupported, .invalidUIElement, .apiDisabled] {
+    closePresses = 0
+    expectError {
+        _ = try sendCloseRequest(press: {
+            closePresses += 1
+            return error
+        }, isWindowPresent: { fatalError("Permanent errors must be reported") })
+    }
+    assert(closePresses == 1)
+}
+diagnostic("PASS: close timeout, delayed disappearance, unconfirmed state, no repeated close, permanent errors")
+
+let migratedLaunchers = LauncherEntry.decodeSaved(nil, legacyPaths: ["/Applications/Visual Studio Code.app"])
+assert(migratedLaunchers.count == 1 && migratedLaunchers[0].kind == .application)
+assert(migratedLaunchers[0].value == "/Applications/Visual Studio Code.app")
+let savedScript = LauncherEntry(kind: .script, name: "VS Code — folder", value: "open -a \"Visual Studio Code\" \"/x/y/z\"")
+let mixedLaunchers = migratedLaunchers + [savedScript]
+let encodedLaunchers = try JSONEncoder().encode(mixedLaunchers)
+let decodedLaunchers = LauncherEntry.decodeSaved(encodedLaunchers, legacyPaths: [])
+assert(decodedLaunchers.map(\.id) == mixedLaunchers.map(\.id))
+assert(decodedLaunchers[1].kind == .script && decodedLaunchers[1].name == savedScript.name)
+assert(decodedLaunchers[1].value == savedScript.value)
+let emptyLaunchers = LauncherEntry.decodeSaved(try JSONEncoder().encode([LauncherEntry]()), legacyPaths: ["/old.app"])
+assert(emptyLaunchers.isEmpty) // Removing every entry must not resurrect the legacy application list.
+let successfulScript = try runLauncherScript("printf '%s' 'folder with spaces /x/y/z'")
+assert(successfulScript.exitCode == 0 && successfulScript.output == "folder with spaces /x/y/z")
+let failedScript = try runLauncherScript("printf 'out'; printf 'err' >&2; exit 7")
+assert(failedScript.exitCode == 7 && failedScript.output.contains("out") && failedScript.output.contains("err"))
+let verboseScript = try runLauncherScript("/usr/bin/yes x | /usr/bin/head -c 20000")
+assert(verboseScript.exitCode == 0 && verboseScript.output.utf8.count == 8192)
+diagnostic("PASS: launcher migration, saved script commands and IDs, empty list, quoted arguments, script exit status and bounded output")
+
+let finderEnvironment = launcherScriptEnvironment(["PATH": "/usr/bin:/bin", "LAUNCHER_TEST": "preserved"])
+let finderPaths = finderEnvironment["PATH"]!.split(separator: ":").map(String.init)
+assert(finderPaths.contains("/usr/local/bin") && finderPaths.contains("/opt/homebrew/bin"))
+assert(finderEnvironment["LAUNCHER_TEST"] == "preserved")
+let customEnvironment = launcherScriptEnvironment(["PATH": "/custom/bin:/usr/local/bin"])
+assert(customEnvironment["PATH"]!.hasPrefix("/custom/bin:/usr/local/bin:"))
+assert(customEnvironment["PATH"]!.components(separatedBy: "/usr/local/bin").count == 2)
+let finderScript = try runLauncherScript("case :$PATH: in *:/usr/local/bin:*) printf 'found';; *) exit 1;; esac",
+                                        environment: ["PATH": "/usr/bin:/bin"])
+assert(finderScript.exitCode == 0 && finderScript.output == "found")
+diagnostic("PASS: script PATH from Finder, standard CLI directories, inherited environment and custom PATH precedence")

@@ -1,6 +1,46 @@
 import ApplicationServices
 import Foundation
 
+struct ScriptRunResult {
+    let exitCode: Int32
+    let output: String
+}
+
+func launcherScriptEnvironment(_ inherited: [String: String]) -> [String: String] {
+    var environment = inherited
+    // Finder-launched apps often omit command-line tools installed in these directories.
+    let standardPaths = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    let inheritedPaths = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+    var paths = inheritedPaths
+    for path in standardPaths where !paths.contains(path) { paths.append(path) }
+    environment["PATH"] = paths.joined(separator: ":")
+    return environment
+}
+
+func runLauncherScript(_ command: String,
+                       environment: [String: String] = ProcessInfo.processInfo.environment) throws -> ScriptRunResult {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    process.arguments = ["-c", command]
+    process.environment = launcherScriptEnvironment(environment)
+    process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+    process.standardInput = FileHandle.nullDevice
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    try process.run()
+    // Drain while the process runs, keeping only the tail so verbose scripts cannot fill memory.
+    var output = Data()
+    while true {
+        let chunk = pipe.fileHandleForReading.availableData
+        if chunk.isEmpty { break }
+        output.append(chunk)
+        if output.count > 8192 { output.removeFirst(output.count - 8192) }
+    }
+    process.waitUntilExit()
+    return ScriptRunResult(exitCode: process.terminationStatus, output: String(decoding: output, as: UTF8.self))
+}
+
 struct MinimizationObservation {
     let windowId: UInt32
     let minimized: Bool?
@@ -53,21 +93,72 @@ protocol WindowStateTarget: MoveTarget {
     func setMinimized(_ minimized: Bool) throws
 }
 
+enum CloseRequestResult {
+    case submitted, closed, unconfirmed
+}
+
+func sendCloseRequest(press: () -> AXError, isWindowPresent: () -> Bool?,
+                      now: () -> Double = { ProcessInfo.processInfo.systemUptime },
+                      pause: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws -> CloseRequestResult {
+    // A timeout may follow an accepted close request. Never send the action twice.
+    let error = press()
+    if error == .success { return .submitted }
+    guard error == .cannotComplete else {
+        throw ScriptError("Nie udało się wysłać polecenia zamknięcia okna (Accessibility \(error.rawValue)).")
+    }
+    let deadline = now() + 1
+    while true {
+        if isWindowPresent() == false { return .closed }
+        let remaining = deadline - now()
+        if remaining <= 0 { return .unconfirmed }
+        pause(min(0.1, remaining))
+    }
+}
+
 extension AccessibilityTarget: WindowStateTarget {
-    func requestClose() throws {
-        let value = try axAttribute(window, kAXCloseButtonAttribute as CFString)
+    func requestClose(windowID: UInt32, pid: Int32) throws -> CloseRequestResult {
+        let value = try retryAccessibilityRead { try axAttribute(window, kAXCloseButtonAttribute as CFString) }
         guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
             throw ScriptError("Aplikacja nie udostępnia przycisku zamknięcia tego okna.")
         }
         let button = unsafeBitCast(value, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(button, 0.1)
-        if let enabled = (try? axAttribute(button, kAXEnabledAttribute as CFString)) as? Bool, !enabled {
+        AXUIElementSetMessagingTimeout(button, 2)
+        let enabled = try retryAccessibilityRead { try axAttribute(button, kAXEnabledAttribute as CFString) }
+        guard enabled as? Bool == true else {
             throw ScriptError("Przycisk zamknięcia okna jest nieaktywny. Sprawdź, czy aplikacja oczekuje odpowiedzi w oknie dialogowym.")
         }
-        let error = AXUIElementPerformAction(button, kAXPressAction as CFString)
-        guard error == .success else {
-            throw ScriptError("Nie udało się wysłać polecenia zamknięcia okna (Accessibility \(error.rawValue)).")
+        return try sendCloseRequest(press: { AXUIElementPerformAction(button, kAXPressAction as CFString) },
+                                    isWindowPresent: {
+            guard let getID = try? loadWindowIDFunction(),
+                  let windows = try? queryAccessibilityWindows(pid) else { return nil }
+            var unreadableID = false
+            for candidate in windows {
+                var id: CGWindowID = 0
+                if getID(candidate, &id) != .success || id == 0 { unreadableID = true }
+                else if id == windowID { return true }
+            }
+            return unreadableID ? nil : false
+        })
+    }
+
+    func requestZoom() throws -> Bool {
+        // Use the window's native zoom control, rather than a fullscreen action.
+        let value = try retryAccessibilityRead { try axAttribute(window, kAXZoomButtonAttribute as CFString) }
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            throw ScriptError("Aplikacja nie udostępnia systemowej funkcji zmiany wielkości tego okna.")
         }
+        let button = unsafeBitCast(value, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(button, 2)
+        let enabled = try retryAccessibilityRead { try axAttribute(button, kAXEnabledAttribute as CFString) }
+        guard enabled as? Bool == true else {
+            throw ScriptError("Systemowy przycisk zmiany wielkości okna jest nieaktywny.")
+        }
+        let error = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        guard error == .success || error == .cannotComplete else {
+            throw ScriptError("Nie udało się zmienić wielkości okna (Accessibility \(error.rawValue)).")
+        }
+        // A timeout may follow an accepted toggle. Repeating it would undo the operation.
+        return error == .success
     }
 
     private func requireSettable(_ attribute: CFString) throws {
@@ -177,6 +268,26 @@ func maximizeWindow(target: WindowStateTarget, displays: [DisplayInfo],
         actual = try target.bounds()
     }
     return MaximizeResult(monitor: monitor, requested: requested, actual: actual, success: actual.isNear(requested))
+}
+
+func restoreWindowFrame(_ frame: WindowBounds, target: WindowStateTarget,
+                        now: () -> Double = { ProcessInfo.processInfo.systemUptime },
+                        pause: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws -> Bool {
+    try target.validate()
+    try target.validateResize()
+    guard frame.x.isFinite, frame.y.isFinite, frame.width.isFinite, frame.height.isFinite,
+          frame.width > 0, frame.height > 0 else {
+        throw ScriptError("Zapamiętany rozmiar okna jest niepoprawny.")
+    }
+    try target.setSize(width: frame.width, height: frame.height)
+    try target.setPosition(Position(x: frame.x, y: frame.y))
+    let deadline = now() + 1
+    while true {
+        if try target.bounds().isNear(frame) { return true }
+        let remaining = deadline - now()
+        if remaining <= 0 { return false }
+        pause(min(0.05, remaining))
+    }
 }
 
 func minimizeWindow(target: WindowStateTarget,

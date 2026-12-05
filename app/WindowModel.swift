@@ -1,5 +1,31 @@
 import Foundation
 
+struct LauncherEntry: Codable {
+    enum Kind: String, Codable { case application, script }
+    let id: UUID
+    let kind: Kind
+    let name: String
+    let value: String
+
+    init(kind: Kind, name: String, value: String) {
+        id = UUID()
+        self.kind = kind
+        self.name = name
+        self.value = value
+    }
+
+    var displayName: String {
+        kind == .application ? FileManager.default.displayName(atPath: value) : name
+    }
+
+    static func decodeSaved(_ data: Data?, legacyPaths: [String]) -> [LauncherEntry] {
+        if let data = data, let entries = try? JSONDecoder().decode([LauncherEntry].self, from: data) {
+            return entries
+        }
+        return legacyPaths.map { LauncherEntry(kind: .application, name: "", value: $0) }
+    }
+}
+
 // Used only on the main thread. Multiple requests during one operation collapse into one refresh.
 struct PendingRefresh {
     private var keepingStatus: Bool?
