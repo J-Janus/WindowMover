@@ -89,7 +89,7 @@ func configurationWindowCandidate(_ windows: [WindowInfo], before: Set<WindowKey
 func configurationFrame(on display: DisplayInfo, mode: ConfigurationItem.Mode) throws -> WindowBounds {
     let area = display.workBounds
     guard !area.isEmpty, !area.isNull, !area.isInfinite else {
-        throw ScriptError("Monitor nie ma dostępnego obszaru roboczego.")
+        throw ScriptError("The monitor has no usable area.")
     }
     let scale = mode == .maximized ? 1.0 : 0.7
     let width = area.width * scale
@@ -127,6 +127,30 @@ struct WindowKey: Hashable {
     }
 }
 
+struct WindowTableSelectionRequest {
+    let preferred: WindowKey?
+    let fallbackRow: Int?
+
+    init(preferred: WindowKey?, fallbackRow: Int? = nil) {
+        self.preferred = preferred
+        self.fallbackRow = fallbackRow
+    }
+
+    static func afterClosing(row: Int, windows: [WindowInfo]) -> WindowTableSelectionRequest {
+        let previousRow = max(0, row - 1)
+        let previous = row > 0 && windows.indices.contains(previousRow) ? WindowKey(windows[previousRow]) : nil
+        return WindowTableSelectionRequest(preferred: previous, fallbackRow: previousRow)
+    }
+
+    func index(in windows: [WindowInfo]) -> Int? {
+        if let preferred = preferred, let index = windows.firstIndex(where: { WindowKey($0) == preferred }) {
+            return index
+        }
+        guard let fallbackRow = fallbackRow, !windows.isEmpty else { return nil }
+        return min(max(0, fallbackRow), windows.count - 1)
+    }
+}
+
 struct WindowListModel {
     private(set) var windows: [WindowInfo] = []
     private(set) var selected: WindowKey?
@@ -153,8 +177,8 @@ struct WindowListModel {
     }
 
     func minimizationLabel(for window: WindowInfo) -> String {
-        guard let minimized = minimizedStates[WindowKey(window)] else { return "niedostępne" }
-        return minimized ? "tak" : "nie"
+        guard let minimized = minimizedStates[WindowKey(window)] else { return "unavailable" }
+        return minimized ? "yes" : "no"
     }
 
     mutating func select(_ window: WindowInfo?) {
@@ -183,7 +207,7 @@ func centeredPosition(window: WindowBounds, on display: DisplayInfo) throws -> P
     let area = display.workBounds
     guard window.width.isFinite, window.height.isFinite, window.width > 0, window.height > 0,
           !area.isEmpty, !area.isNull, !area.isInfinite else {
-        throw ScriptError("Nie można ustalić położenia: niepoprawny rozmiar okna lub obszar monitora.")
+        throw ScriptError("Could not determine the position: invalid window size or monitor area.")
     }
     // Oversized windows keep their size; anchor the top-left corner in the usable area.
     return Position(x: max(area.minX, area.midX - window.width / 2),

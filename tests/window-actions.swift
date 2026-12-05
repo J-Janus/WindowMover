@@ -49,13 +49,13 @@ final class FakeStateTarget: WindowStateTarget {
 }
 
 let actionDisplays = [
-    DisplayInfo(monitor: MonitorInfo(id: 1, name: "Główny"),
+    DisplayInfo(monitor: MonitorInfo(id: 1, name: "Primary"),
                 bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
                 workBounds: CGRect(x: 0, y: 25, width: 1920, height: 1000)),
-    DisplayInfo(monitor: MonitorInfo(id: 2, name: "Lewy"),
+    DisplayInfo(monitor: MonitorInfo(id: 2, name: "Left"),
                 bounds: CGRect(x: -1600, y: 0, width: 1600, height: 1000),
                 workBounds: CGRect(x: -1560, y: 25, width: 1560, height: 975)),
-    DisplayInfo(monitor: MonitorInfo(id: 3, name: "Górny"),
+    DisplayInfo(monitor: MonitorInfo(id: 3, name: "Upper"),
                 bounds: CGRect(x: 0, y: -1000, width: 1600, height: 1000),
                 workBounds: CGRect(x: 0, y: -975, width: 1600, height: 925))
 ]
@@ -300,7 +300,7 @@ assert(configurationMaximum.y == actionDisplays[1].workBounds.minY)
 assert(configurationMaximum.width == actionDisplays[1].workBounds.width)
 let layoutItem = ConfigurationItem(launcher: savedScript,
     targetApplicationPath: "/Applications/Visual Studio Code.app", monitorPosition: 2, mode: .normal, titleContains: "addon_wow")
-let workspaceConfiguration = WindowConfiguration(name: "Praca", items: [layoutItem])
+let workspaceConfiguration = WindowConfiguration(name: "Work", items: [layoutItem])
 let storedConfiguration = try JSONDecoder().decode(WindowConfiguration.self, from: JSONEncoder().encode(workspaceConfiguration))
 assert(storedConfiguration.id == workspaceConfiguration.id && storedConfiguration.items[0].id == layoutItem.id)
 assert(storedConfiguration.items[0].monitorPosition == 2 && storedConfiguration.items[0].titleContains == "addon_wow")
@@ -354,11 +354,11 @@ while preflightOutcome == nil && Date() < preflightDeadline {
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
 }
 assert(preflightOutcome?.error == true && preflightOutcome?.assignments.isEmpty == true)
-assert(preflightOutcome?.message.contains("Brak monitora na pozycji 2") == true)
+assert(preflightOutcome?.message.contains("No monitor at position 2") == true)
 let invalidTargetItem = ConfigurationItem(launcher: savedScript, targetApplicationPath: "/does-not-exist.app",
                                           monitorPosition: 1, mode: .normal)
 preflightOutcome = nil
-preflightRunner.run(WindowConfiguration(name: "Brak aplikacji", items: [invalidTargetItem]),
+preflightRunner.run(WindowConfiguration(name: "Missing application", items: [invalidTargetItem]),
     displays: [actionDisplays[0]], existing: [:], excluded: [],
     progress: { _ in fatalError("An invalid target app must be rejected before executing scripts") },
     completion: { preflightOutcome = $0 })
@@ -366,7 +366,7 @@ let targetDeadline = Date(timeIntervalSinceNow: 3)
 while preflightOutcome == nil && Date() < targetDeadline {
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
 }
-assert(preflightOutcome?.error == true && preflightOutcome?.message.contains("Nie znaleziono aplikacji docelowej") == true)
+assert(preflightOutcome?.error == true && preflightOutcome?.message.contains("Target application not found") == true)
 diagnostic("PASS: configuration preflight rejects missing monitors and invalid target applications before any launch")
 
 let sameNameScriptA = LauncherEntry(kind: .script, name: "Projekt", value: "code /project-a")
@@ -379,18 +379,35 @@ assert(configurationLauncherChoices([sameNameScriptA], saved: sameNameScriptA).c
 let changedGeometryItem = ConfigurationItem(id: layoutItem.id, launcher: layoutItem.launcher,
     targetApplicationPath: layoutItem.targetApplicationPath, monitorPosition: 1, mode: .maximized,
     titleContains: layoutItem.titleContains)
-let changedGeometryConfiguration = WindowConfiguration(id: workspaceConfiguration.id, name: "Nowa nazwa",
+let changedGeometryConfiguration = WindowConfiguration(id: workspaceConfiguration.id, name: "New name",
                                                        items: [changedGeometryItem])
 assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration, updated: changedGeometryConfiguration) == [layoutItem.id])
 let changedCommandItem = ConfigurationItem(id: layoutItem.id, launcher: sameNameScriptA,
     targetApplicationPath: layoutItem.targetApplicationPath, monitorPosition: 1, mode: .normal,
     titleContains: layoutItem.titleContains)
-let changedCommandConfiguration = WindowConfiguration(id: workspaceConfiguration.id, name: "Praca", items: [changedCommandItem])
+let changedCommandConfiguration = WindowConfiguration(id: workspaceConfiguration.id, name: "Work", items: [changedCommandItem])
 assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration, updated: changedCommandConfiguration).isEmpty)
 let changedTitleItem = ConfigurationItem(id: layoutItem.id, launcher: layoutItem.launcher,
     targetApplicationPath: layoutItem.targetApplicationPath, monitorPosition: 2, mode: .normal, titleContains: "other folder")
 assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration,
-    updated: WindowConfiguration(id: workspaceConfiguration.id, name: "Praca", items: [changedTitleItem])).isEmpty)
+    updated: WindowConfiguration(id: workspaceConfiguration.id, name: "Work", items: [changedTitleItem])).isEmpty)
 assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration,
-    updated: WindowConfiguration(id: workspaceConfiguration.id, name: "Praca", items: [])).isEmpty)
+    updated: WindowConfiguration(id: workspaceConfiguration.id, name: "Work", items: [])).isEmpty)
 diagnostic("PASS: configuration launcher choices preserve duplicate names and saved entries; editing retains geometry assignments and detaches changed or removed targets")
+
+let closeSelectionRows = [layoutWindow(901), layoutWindow(902), layoutWindow(903)]
+let returnAboveMiddle = WindowTableSelectionRequest.afterClosing(row: 1, windows: closeSelectionRows)
+assert(returnAboveMiddle.index(in: [closeSelectionRows[0], closeSelectionRows[2]]) == 0)
+let returnAboveLast = WindowTableSelectionRequest.afterClosing(row: 2, windows: closeSelectionRows)
+assert(returnAboveLast.index(in: Array(closeSelectionRows.prefix(2))) == 1)
+let returnFromFirst = WindowTableSelectionRequest.afterClosing(row: 0, windows: closeSelectionRows)
+assert(returnFromFirst.index(in: Array(closeSelectionRows.dropFirst())) == 0)
+assert(returnFromFirst.index(in: []) == nil)
+assert(returnAboveLast.index(in: [closeSelectionRows[0]]) == 0)
+// Preserve the preceding window by identity if other rows are inserted during refresh.
+assert(returnAboveLast.index(in: [layoutWindow(900), closeSelectionRows[0], closeSelectionRows[1]]) == 2)
+// Cancelling the confirmation or actions panel keeps its existing selection policy.
+let cancelledCloseSelection = WindowTableSelectionRequest(preferred: WindowKey(closeSelectionRows[1]))
+assert(cancelledCloseSelection.index(in: closeSelectionRows) == 1)
+assert(cancelledCloseSelection.index(in: [closeSelectionRows[0]]) == nil)
+diagnostic("PASS: close confirmation returns to preceding/first row, handles empty or shortened lists, preserves preceding identity and cancellation selection")

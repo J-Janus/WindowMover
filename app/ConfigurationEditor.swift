@@ -10,9 +10,9 @@ final class ConfigurationEditorView: NSView, NSTextFieldDelegate {
         let launcherPicker = NSPopUpButton()
         let monitorPicker = NSPopUpButton()
         let modePicker = NSPopUpButton()
-        let targetButton = NSButton(title: "Aplikacja okna…", target: nil, action: nil)
+        let targetButton = NSButton(title: "Window application…", target: nil, action: nil)
         let titleField = NSTextField(string: "")
-        let removeButton = NSButton(title: "Usuń pozycję", target: nil, action: nil)
+        let removeButton = NSButton(title: "Remove item", target: nil, action: nil)
         let view: NSStackView
         var targetPath: String
         var changed: (() -> Void)?
@@ -32,28 +32,28 @@ final class ConfigurationEditorView: NSView, NSTextFieldDelegate {
             view.alignment = .leading
             view.spacing = 6
             // NSPopUpButton removes duplicate titles, so keep each entry's index in its label.
-            launcherPicker.addItem(withTitle: "Wybierz aplikację / skrypt…")
+            launcherPicker.addItem(withTitle: "Choose application / script…")
             for (index, entry) in launchers.enumerated() {
                 launcherPicker.addItem(withTitle: "\(index + 1). \(entry.displayName)")
                 launcherPicker.lastItem?.toolTip = entry.value
                 launcherPicker.lastItem?.representedObject = entry.id.uuidString
             }
-            launcherPicker.setAccessibilityLabel("Pozycja z Aplikacje do uruchomienia")
+            launcherPicker.setAccessibilityLabel("Entry from Applications to launch")
             if let selectedID = item?.launcher.id,
                let index = launchers.firstIndex(where: { $0.id == selectedID }) {
                 launcherPicker.selectItem(at: index + 1)
             }
             let monitorCount = max(displays.count, item?.monitorPosition ?? 0)
             for index in 0..<monitorCount {
-                let name = displays.indices.contains(index) ? displays[index].monitor.name : "odłączony"
+                let name = displays.indices.contains(index) ? displays[index].monitor.name : "disconnected"
                 monitorPicker.addItem(withTitle: "Monitor \(index + 1): \(name)")
             }
             if let item = item { monitorPicker.selectItem(at: item.monitorPosition - 1) }
-            modePicker.addItems(withTitles: ["Normalne (70%)", "Maksymalizowane"])
+            modePicker.addItems(withTitles: ["Normal (70%)", "Maximized"])
             modePicker.selectItem(at: item?.mode == .maximized ? 1 : 0)
             titleField.stringValue = item?.titleContains ?? ""
-            titleField.placeholderString = "Tytuł zawiera… (opcjonalnie, np. addon_wow)"
-            titleField.setAccessibilityLabel("Fragment tytułu okna do dopasowania")
+            titleField.placeholderString = "Title contains… (optional, e.g. my-project)"
+            titleField.setAccessibilityLabel("Window title fragment to match")
             for picker in [launcherPicker, monitorPicker, modePicker] {
                 picker.target = self
                 picker.action = #selector(pickerChanged(_:))
@@ -92,14 +92,14 @@ final class ConfigurationEditorView: NSView, NSTextFieldDelegate {
             guard let entry = selectedLauncher else {
                 targetPath = ""
                 targetButton.isEnabled = false
-                targetButton.title = "Najpierw wybierz aplikację / skrypt"
+                targetButton.title = "Choose an application / script first"
                 targetButton.toolTip = ""
                 return
             }
             if entry.kind == .application { targetPath = entry.value }
             targetButton.isEnabled = entry.kind == .script
-            targetButton.title = targetPath.isEmpty ? "Wybierz aplikację okna…" : FileManager.default.displayName(atPath: targetPath)
-            targetButton.toolTip = "Aplikacja, której okno ma zostać ustawione. \(targetPath)"
+            targetButton.title = targetPath.isEmpty ? "Choose window application…" : FileManager.default.displayName(atPath: targetPath)
+            targetButton.toolTip = "Application whose window will be arranged. \(targetPath)"
         }
 
         @objc private func pickerChanged(_ sender: NSPopUpButton) {
@@ -110,7 +110,7 @@ final class ConfigurationEditorView: NSView, NSTextFieldDelegate {
         @objc private func chooseTarget() {
             guard let window = view.window else { return }
             let panel = NSOpenPanel()
-            panel.title = "Wybierz aplikację otwieraną przez skrypt"
+            panel.title = "Select the application opened by the script"
             panel.allowedFileTypes = ["app"]
             panel.canChooseDirectories = false
             panel.directoryURL = URL(fileURLWithPath: "/Applications")
@@ -144,9 +144,9 @@ final class ConfigurationEditorView: NSView, NSTextFieldDelegate {
         configurationID = configuration?.id ?? UUID()
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 390))
         nameField.stringValue = configuration?.name ?? ""
-        nameField.placeholderString = "np. Praca: Spotify + VS Code"
+        nameField.placeholderString = "e.g. Work: Spotify + VS Code"
         nameField.delegate = self
-        nameField.setAccessibilityLabel("Nazwa konfiguracji")
+        nameField.setAccessibilityLabel("Configuration name")
         itemsStack.orientation = .vertical
         itemsStack.alignment = .leading
         itemsStack.spacing = 14
@@ -156,12 +156,12 @@ final class ConfigurationEditorView: NSView, NSTextFieldDelegate {
         scroll.hasHorizontalScroller = true
         scroll.borderType = .lineBorder
         itemsStack.translatesAutoresizingMaskIntoConstraints = false
-        let addButton = NSButton(title: "Dodaj pozycję", target: self, action: #selector(addItem))
+        let addButton = NSButton(title: "Add item", target: self, action: #selector(addItem))
         addButton.bezelStyle = .rounded
         addButton.isEnabled = !launchers.isEmpty
-        addButton.setAccessibilityLabel("Dodaj pozycję z Aplikacje do uruchomienia")
-        let hint = NSTextField(wrappingLabelWithString: "„Dodaj pozycję” dodaje pusty wiersz. Dopiero w tym wierszu wybierz aplikację lub skrypt z „Aplikacje do uruchomienia”, monitor i tryb okna. Normalne okno zajmuje 70% obszaru roboczego. Dla skryptu wskaż aplikację docelową; przy wielu oknach wpisz fragment tytułu (np. nazwę folderu VS Code).")
-        let root = NSStackView(views: [NSTextField(labelWithString: "Nazwa konfiguracji"), nameField,
+        addButton.setAccessibilityLabel("Add an entry from Applications to launch")
+        let hint = NSTextField(wrappingLabelWithString: "“Add item” adds an empty row. In that row, choose an application or script from “Applications to launch”, a monitor, and a window mode. A normal window occupies 70% of the usable area. For scripts, select the target application; if it has several windows, enter part of its title, such as a VS Code folder name.")
+        let root = NSStackView(views: [NSTextField(labelWithString: "Configuration name"), nameField,
                                       scroll, addButton, hint])
         root.orientation = .vertical
         root.alignment = .leading

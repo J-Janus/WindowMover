@@ -179,11 +179,11 @@ let rightScreen = DisplayInfo(monitor: MonitorInfo(id: 5, name: "Prawy"),
 let normalSize = WindowBounds(x: 10, y: 20, width: 800, height: 600)
 let centered = try centeredPosition(window: normalSize, on: rightScreen)
 assert(centered == Position(x: 2320, y: 187.5))
-let leftScreen = DisplayInfo(monitor: MonitorInfo(id: 6, name: "Lewy"),
+let leftScreen = DisplayInfo(monitor: MonitorInfo(id: 6, name: "Left"),
                              bounds: CGRect(x: -1600, y: -100, width: 1600, height: 1000))
 let onLeft = try centeredPosition(window: normalSize, on: leftScreen)
 assert(onLeft == Position(x: -1200, y: 100))
-let upperScreen = DisplayInfo(monitor: MonitorInfo(id: 7, name: "Górny"),
+let upperScreen = DisplayInfo(monitor: MonitorInfo(id: 7, name: "Upper"),
                               bounds: CGRect(x: 0, y: -1000, width: 1600, height: 1000))
 let onUpper = try centeredPosition(window: normalSize, on: upperScreen)
 assert(onUpper == Position(x: 400, y: -800))
@@ -210,10 +210,10 @@ let minimizedStates = readMinimizedStates(windows: stateWindows, isTrusted: { tr
 }
 assert(queriedPIDs == [100, 200]) // Query each process only once.
 model.update(stateWindows, minimizedStates: minimizedStates)
-assert(model.minimizationLabel(for: visible) == "tak")
-assert(model.minimizationLabel(for: hidden) == "nie") // Offscreen is not minimized.
-assert(model.minimizationLabel(for: testWindow(id: 3, pid: 200)) == "niedostępne")
-assert(model.minimizationLabel(for: testWindow(id: 1, pid: 200)) == "niedostępne")
+assert(model.minimizationLabel(for: visible) == "yes")
+assert(model.minimizationLabel(for: hidden) == "no") // Offscreen is not minimized.
+assert(model.minimizationLabel(for: testWindow(id: 3, pid: 200)) == "unavailable")
+assert(model.minimizationLabel(for: testWindow(id: 1, pid: 200)) == "unavailable")
 let untrustedStates = readMinimizedStates(windows: stateWindows, isTrusted: { false }) { _ in
     fatalError("No Accessibility calls without permission")
 }
@@ -224,7 +224,7 @@ let ambiguousStates = readMinimizedStates(windows: [visible], isTrusted: { true 
 }
 assert(ambiguousStates.isEmpty)
 model.update(stateWindows)
-assert(model.minimizationLabel(for: visible) == "niedostępne") // No stale state after refresh.
+assert(model.minimizationLabel(for: visible) == "unavailable") // No stale state after refresh.
 assert(!model.hideUnavailable && model.visibleWindows.count == 2)
 model.setFilter(false)
 model.update(stateWindows, minimizedStates: minimizedStates)

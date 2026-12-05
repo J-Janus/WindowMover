@@ -76,7 +76,7 @@ final class ConfigurationRunner {
             }
         }
         guard semaphore.wait(timeout: .now() + 15) == .success else {
-            throw ScriptError("Aplikacja nie potwierdziła uruchomienia w ciągu 15 sekund.")
+            throw ScriptError("The application did not confirm launch within 15 seconds.")
         }
         if let error = launchError { throw error }
     }
@@ -102,22 +102,22 @@ final class ConfigurationRunner {
             var assignments = existing
             self.scripts.removeAll { !$0.isRunning }
             do {
-                guard !configuration.items.isEmpty else { throw ScriptError("Konfiguracja nie zawiera pozycji.") }
+                guard !configuration.items.isEmpty else { throw ScriptError("The configuration contains no items.") }
                 // Validate every monitor and application before launching anything.
                 for item in configuration.items {
                     guard displays.indices.contains(item.monitorPosition - 1) else {
-                        throw ScriptError("Brak monitora na pozycji \(item.monitorPosition).")
+                        throw ScriptError("No monitor at position \(item.monitorPosition).")
                     }
                     guard let bundle = Bundle(path: item.targetApplicationPath), bundle.executableURL != nil,
                           bundle.bundleIdentifier != nil else {
-                        throw ScriptError("Nie znaleziono aplikacji docelowej: \(item.targetApplicationPath).")
+                        throw ScriptError("Target application not found: \(item.targetApplicationPath).")
                     }
                 }
                 for (index, item) in configuration.items.enumerated() {
                     DispatchQueue.main.async { progress("\(configuration.name): \(index + 1)/\(configuration.items.count) — \(item.launcher.displayName)…") }
                     let display = displays[item.monitorPosition - 1]
                     guard CGDisplayIsActive(display.monitor.id) != 0 else {
-                        throw ScriptError("Monitor \(item.monitorPosition) został odłączony.")
+                        throw ScriptError("Monitor \(item.monitorPosition) was disconnected.")
                     }
                     let assignment: ConfigurationAssignment
                     if let previous = assignments[item.id], self.isPresent(previous) == true {
@@ -134,7 +134,7 @@ final class ConfigurationRunner {
                         var selected: WindowInfo?
                         repeat {
                             if let process = process, !process.isRunning, process.terminationStatus != 0 {
-                                throw ScriptError("Skrypt \(item.launcher.name) zakończył się kodem \(process.terminationStatus).")
+                                throw ScriptError("Script \(item.launcher.name) exited with code \(process.terminationStatus).")
                             }
                             let candidates = try self.windows(for: item.targetApplicationPath, displays: displays)
                             let reserved = excluded.union(assignments.values.map { WindowKey($0.window) })
@@ -146,7 +146,7 @@ final class ConfigurationRunner {
                             Thread.sleep(forTimeInterval: 0.15)
                         } while true
                         guard let selected = selected else {
-                            throw ScriptError("Nie znaleziono jednoznacznego okna dla \(item.launcher.displayName). Przy wielu oknach uzupełnij „Tytuł zawiera” w konfiguracji.")
+                            throw ScriptError("No unique window was found for \(item.launcher.displayName). If there are multiple windows, fill in “Title contains” in the configuration.")
                         }
                         assignment = ConfigurationAssignment(window: selected,
                             element: try resolveWindow(selected.windowId, expectedPID: selected.pid))
@@ -154,23 +154,23 @@ final class ConfigurationRunner {
                     }
                     let target = AccessibilityTarget(window: assignment.element)
                     if try retryAccessibilityRead(read: { try target.isMinimized() }) {
-                        guard try restoreWindow(target: target) else { throw ScriptError("Nie potwierdzono przywrócenia okna z Docka.") }
+                        guard try restoreWindow(target: target) else { throw ScriptError("Restoration of the window from the Dock was not confirmed.") }
                     }
                     let currentDisplays = DispatchQueue.main.sync { connectedDisplays() }
                     guard let currentDisplay = currentDisplays.first(where: { $0.monitor.id == display.monitor.id }) else {
-                        throw ScriptError("Monitor został odłączony przed ustawieniem okna.")
+                        throw ScriptError("The monitor was disconnected before the window could be arranged.")
                     }
                     let frame = try configurationFrame(on: currentDisplay, mode: item.mode)
                     guard try restoreWindowFrame(frame, target: target) else {
-                        throw ScriptError("Aplikacja ograniczyła rozmiar lub pozycję okna \(assignment.window.windowId).")
+                        throw ScriptError("The application constrained the size or position of window \(assignment.window.windowId).")
                     }
                 }
                 let result = ConfigurationOutcome(assignments: assignments,
-                    message: "Uruchomiono konfigurację \(configuration.name).", error: false)
+                    message: "Launched configuration \(configuration.name).", error: false)
                 DispatchQueue.main.async { completion(result) }
             } catch {
                 let result = ConfigurationOutcome(assignments: assignments,
-                    message: "Konfiguracja \(configuration.name): \(error). Przypisane dotąd okna pozostają dostępne do zamknięcia.", error: true)
+                    message: "Configuration \(configuration.name): \(error). Windows assigned so far remain available for closing.", error: true)
                 DispatchQueue.main.async { completion(result) }
             }
         }
@@ -186,13 +186,13 @@ final class ConfigurationRunner {
                 guard let assignment = byKey[$0] else { return nil }
                 return self.isPresent(assignment)
             }, requestClose: { key in
-                guard let assignment = byKey[key] else { throw ScriptError("Brak przypisanego okna.") }
+                guard let assignment = byKey[key] else { throw ScriptError("No assigned window.") }
                 return try AccessibilityTarget(window: assignment.element).requestClose(windowID: key.id, pid: key.pid)
             })
             let remaining = assignments.filter { closed.remaining.contains(WindowKey($0.value.window)) }
             let issues = closed.issues
             let result = ConfigurationOutcome(assignments: remaining,
-                message: issues.isEmpty ? "Zamknięto okna konfiguracji \(configuration.name)."
+                message: issues.isEmpty ? "Closed the windows assigned to configuration \(configuration.name)."
                     : "\(configuration.name): \(issues.joined(separator: " "))", error: !issues.isEmpty)
             DispatchQueue.main.async { completion(result) }
         }

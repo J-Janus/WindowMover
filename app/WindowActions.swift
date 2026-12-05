@@ -108,14 +108,14 @@ func closeConfigurationWindowKeys(_ keys: Set<WindowKey>, isPresent: (WindowKey)
             let present = isPresent(key)
             if present == false { remaining.remove(key); continue }
             guard present == true else {
-                throw ScriptError("Nie można potwierdzić tożsamości okna \(key.id).")
+                throw ScriptError("Could not confirm the identity of window \(key.id).")
             }
             let result = try requestClose(key)
             if result == .closed { remaining.remove(key) }
             else {
                 pause(0.5)
                 if isPresent(key) == false { remaining.remove(key) }
-                else { issues.append("Okno \(key.id): sprawdź ewentualne pytanie o zapis zmian.") }
+                else { issues.append("Window \(key.id): check for a save dialog.") }
             }
         } catch { issues.append(String(describing: error)) }
     }
@@ -129,7 +129,7 @@ func sendCloseRequest(press: () -> AXError, isWindowPresent: () -> Bool?,
     let error = press()
     if error == .success { return .submitted }
     guard error == .cannotComplete else {
-        throw ScriptError("Nie udało się wysłać polecenia zamknięcia okna (Accessibility \(error.rawValue)).")
+        throw ScriptError("Could not send the window close action (Accessibility \(error.rawValue)).")
     }
     let deadline = now() + 1
     while true {
@@ -144,13 +144,13 @@ extension AccessibilityTarget: WindowStateTarget {
     func requestClose(windowID: UInt32, pid: Int32) throws -> CloseRequestResult {
         let value = try retryAccessibilityRead { try axAttribute(window, kAXCloseButtonAttribute as CFString) }
         guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            throw ScriptError("Aplikacja nie udostępnia przycisku zamknięcia tego okna.")
+            throw ScriptError("The application does not expose a close button for this window.")
         }
         let button = unsafeBitCast(value, to: AXUIElement.self)
         AXUIElementSetMessagingTimeout(button, 2)
         let enabled = try retryAccessibilityRead { try axAttribute(button, kAXEnabledAttribute as CFString) }
         guard enabled as? Bool == true else {
-            throw ScriptError("Przycisk zamknięcia okna jest nieaktywny. Sprawdź, czy aplikacja oczekuje odpowiedzi w oknie dialogowym.")
+            throw ScriptError("The window's close button is disabled. Check whether the application is waiting for a dialog response.")
         }
         return try sendCloseRequest(press: { AXUIElementPerformAction(button, kAXPressAction as CFString) },
                                     isWindowPresent: {
@@ -170,17 +170,17 @@ extension AccessibilityTarget: WindowStateTarget {
         // Use the window's native zoom control, rather than a fullscreen action.
         let value = try retryAccessibilityRead { try axAttribute(window, kAXZoomButtonAttribute as CFString) }
         guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            throw ScriptError("Aplikacja nie udostępnia systemowej funkcji zmiany wielkości tego okna.")
+            throw ScriptError("The application does not expose a native zoom control for this window.")
         }
         let button = unsafeBitCast(value, to: AXUIElement.self)
         AXUIElementSetMessagingTimeout(button, 2)
         let enabled = try retryAccessibilityRead { try axAttribute(button, kAXEnabledAttribute as CFString) }
         guard enabled as? Bool == true else {
-            throw ScriptError("Systemowy przycisk zmiany wielkości okna jest nieaktywny.")
+            throw ScriptError("The window's native zoom button is disabled.")
         }
         let error = AXUIElementPerformAction(button, kAXPressAction as CFString)
         guard error == .success || error == .cannotComplete else {
-            throw ScriptError("Nie udało się zmienić wielkości okna (Accessibility \(error.rawValue)).")
+            throw ScriptError("Could not resize the window (Accessibility \(error.rawValue)).")
         }
         // A timeout may follow an accepted toggle. Repeating it would undo the operation.
         return error == .success
@@ -190,7 +190,7 @@ extension AccessibilityTarget: WindowStateTarget {
         var settable = DarwinBoolean(false)
         let error = AXUIElementIsAttributeSettable(window, attribute, &settable)
         guard error == .success, settable.boolValue else {
-            throw ScriptError("Aplikacja nie pozwala zmieniać \(attribute) (Accessibility \(error.rawValue)).")
+            throw ScriptError("The application does not allow changes to \(attribute) (Accessibility \(error.rawValue)).")
         }
     }
 
@@ -202,23 +202,23 @@ extension AccessibilityTarget: WindowStateTarget {
         let point = try position()
         let value = try axAttribute(window, kAXSizeAttribute as CFString)
         guard CFGetTypeID(value) == AXValueGetTypeID() else {
-            throw ScriptError("Niepoprawny typ rozmiaru okna.")
+            throw ScriptError("Invalid window size attribute type.")
         }
         var size = CGSize.zero
         let axValue = unsafeBitCast(value, to: AXValue.self)
         guard AXValueGetValue(axValue, .cgSize, &size),
               size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
-            throw ScriptError("Nie można odczytać rozmiaru okna.")
+            throw ScriptError("Could not read the window size.")
         }
         return WindowBounds(x: point.x, y: point.y, width: size.width, height: size.height)
     }
 
     func setSize(width: Double, height: Double) throws {
         var size = CGSize(width: width, height: height)
-        guard let value = AXValueCreate(.cgSize, &size) else { throw ScriptError("Niepoprawny rozmiar docelowy.") }
+        guard let value = AXValueCreate(.cgSize, &size) else { throw ScriptError("Invalid target size.") }
         let error = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
         guard error == .success else {
-            throw ScriptError("Nie udało się zmienić rozmiaru okna (Accessibility \(error.rawValue)).")
+            throw ScriptError("Could not change the window size (Accessibility \(error.rawValue)).")
         }
     }
 
@@ -227,16 +227,16 @@ extension AccessibilityTarget: WindowStateTarget {
         let error = AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value)
         if error != .attributeUnsupported {
             guard error == .success, let fullScreen = value as? Bool else {
-                throw ScriptError("Nie można sprawdzić trybu pełnoekranowego (Accessibility \(error.rawValue)).")
+                throw ScriptError("Could not check fullscreen mode (Accessibility \(error.rawValue)).")
             }
-            if fullScreen { throw ScriptError("Najpierw wyjdź z trybu pełnoekranowego w aplikacji docelowej.") }
+            if fullScreen { throw ScriptError("Exit fullscreen mode in the target application first.") }
         }
         try requireSettable(kAXMinimizedAttribute as CFString)
     }
 
     func isMinimized() throws -> Bool {
         guard let minimized = try axAttribute(window, kAXMinimizedAttribute as CFString) as? Bool else {
-            throw ScriptError("Nie można odczytać stanu minimalizacji.")
+            throw ScriptError("Could not read the minimization state.")
         }
         return minimized
     }
@@ -246,7 +246,7 @@ extension AccessibilityTarget: WindowStateTarget {
                                                 minimized ? kCFBooleanTrue : kCFBooleanFalse)
         // A timeout does not establish whether the write was applied. Verify the state without repeating the write.
         guard error == .success || error == .cannotComplete else {
-            throw ScriptError("Nie udało się \(minimized ? "zminimalizować" : "przywrócić") okna (Accessibility \(error.rawValue)).")
+            throw ScriptError("Could not \(minimized ? "minimize" : "restore") the window (Accessibility \(error.rawValue)).")
         }
     }
 }
@@ -274,7 +274,7 @@ func maximizeWindow(target: WindowStateTarget, displays: [DisplayInfo],
     guard let monitor = monitorForWindow(current, displays: displays),
           let display = displays.first(where: { $0.monitor.id == monitor.id }),
           !display.workBounds.isEmpty, !display.workBounds.isNull, !display.workBounds.isInfinite else {
-        throw ScriptError("Nie można ustalić bieżącego monitora okna. Przenieś okno na dostępny ekran i spróbuj ponownie.")
+        throw ScriptError("Could not determine the window's current monitor. Move it onto an available display and try again.")
     }
     let area = display.workBounds
     let requested = WindowBounds(x: area.minX, y: area.minY, width: area.width, height: area.height)
@@ -302,7 +302,7 @@ func restoreWindowFrame(_ frame: WindowBounds, target: WindowStateTarget,
     try target.validateResize()
     guard frame.x.isFinite, frame.y.isFinite, frame.width.isFinite, frame.height.isFinite,
           frame.width > 0, frame.height > 0 else {
-        throw ScriptError("Zapamiętany rozmiar okna jest niepoprawny.")
+        throw ScriptError("The saved window frame is invalid.")
     }
     try target.setSize(width: frame.width, height: frame.height)
     try target.setPosition(Position(x: frame.x, y: frame.y))

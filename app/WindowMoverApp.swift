@@ -62,11 +62,11 @@ private final class ScriptEditorView: NSView, NSTextFieldDelegate, NSTextViewDel
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let nameLabel = NSTextField(labelWithString: "Nazwa")
-        nameField.placeholderString = "np. VS Code — projekt"
+        let nameLabel = NSTextField(labelWithString: "Name")
+        nameField.placeholderString = "e.g. VS Code — project"
         nameField.delegate = self
-        nameField.setAccessibilityLabel("Nazwa skryptu")
-        let commandLabel = NSTextField(labelWithString: "Polecenie / skrypt")
+        nameField.setAccessibilityLabel("Script name")
+        let commandLabel = NSTextField(labelWithString: "Command / script")
         commandView.isRichText = false
         commandView.isAutomaticQuoteSubstitutionEnabled = false
         commandView.isAutomaticDashSubstitutionEnabled = false
@@ -80,13 +80,13 @@ private final class ScriptEditorView: NSView, NSTextFieldDelegate, NSTextViewDel
         commandView.isHorizontallyResizable = false
         commandView.textContainer?.widthTracksTextView = true
         commandView.delegate = self
-        commandView.setAccessibilityLabel("Polecenie lub treść skryptu")
+        commandView.setAccessibilityLabel("Command or script contents")
         let scroll = NSScrollView()
         scroll.documentView = commandView
         scroll.hasVerticalScroller = true
         scroll.borderType = .lineBorder
         commandView.frame = NSRect(x: 0, y: 0, width: frame.width, height: 110)
-        let example = NSTextField(wrappingLabelWithString: "Przykład: code \"/x/y/z\"\nAlternatywnie: open -a \"Visual Studio Code\" \"/x/y/z\"\nWklej samą komendę. Bash służy do pliku .sh: bash \"/ścieżka/skrypt.sh\".")
+        let example = NSTextField(wrappingLabelWithString: "Example: code \"/path/to/project\"\nAlternatively: open -a \"Visual Studio Code\" \"/path/to/project\"\nEnter the command directly. Use bash for a .sh file: bash \"/path/to/script.sh\".")
         let stack = NSStackView(views: [nameLabel, nameField, commandLabel, scroll, example])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -127,7 +127,7 @@ private final class WindowActionPickerView: NSView {
     var cancel: (() -> Void)?
     var transferToMonitor: ((Int) -> Void)?
     private var options: [Option]
-    private let resultLabel = NSTextField(wrappingLabelWithString: "Wybierz akcję dla tego okna.")
+    private let resultLabel = NSTextField(wrappingLabelWithString: "Choose an action for this window.")
     private var interactionEnabled = true
     private var buttons: [NSButton] = []
     private var selectedIndex: Int
@@ -138,10 +138,10 @@ private final class WindowActionPickerView: NSView {
         self.options = options
         selectedIndex = options.firstIndex(where: { $0.enabled }) ?? 0
         super.init(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
-        let heading = NSTextField(labelWithString: ">_ Akcje okna")
+        let heading = NSTextField(labelWithString: ">_ Window actions")
         let description = NSTextField(labelWithString: windowDescription)
         description.lineBreakMode = .byTruncatingMiddle
-        let hint = NSTextField(wrappingLabelWithString: "↑/↓ wybór   Enter wykonaj   Esc anuluj\nCmd+1…Cmd+9 przenieś na monitor")
+        let hint = NSTextField(wrappingLabelWithString: "↑/↓ select   Enter run   Esc cancel\nCmd+1…Cmd+9 move to monitor")
         let stack = NSStackView(views: [heading, description])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -207,7 +207,7 @@ private final class WindowActionPickerView: NSView {
         for (index, button) in buttons.enumerated() {
             button.title = (index == selectedIndex ? "> " : "  ") + options[index].title
             button.contentTintColor = index == selectedIndex ? TerminalTheme.accent : TerminalTheme.text
-            button.setAccessibilityValue(index == selectedIndex ? "Wybrano" : "")
+            button.setAccessibilityValue(index == selectedIndex ? "Selected" : "")
         }
     }
 
@@ -335,15 +335,15 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     private var actionPicker: WindowActionPickerView?
     private var actionWindow: WindowInfo?
     private var actionPanelClosing = false
-    private var pendingTableReturn: (key: WindowKey, scrollOrigin: NSPoint)?
+    private var pendingTableReturn: (selection: WindowTableSelectionRequest, scrollOrigin: NSPoint, activate: Bool)?
     private let table = KeyboardTableView()
     private let applicationsTable = KeyboardTableView()
     private let configurationsTable = KeyboardTableView()
-    private let addConfigurationButton = NSButton(title: "Dodaj konfigurację…", target: nil, action: nil)
-    private let editConfigurationButton = NSButton(title: "Edytuj…", target: nil, action: nil)
-    private let runConfigurationButton = NSButton(title: "Uruchom", target: nil, action: nil)
-    private let closeConfigurationButton = NSButton(title: "Zamknij konfigurację", target: nil, action: nil)
-    private let removeConfigurationButton = NSButton(title: "Usuń", target: nil, action: nil)
+    private let addConfigurationButton = NSButton(title: "Add configuration…", target: nil, action: nil)
+    private let editConfigurationButton = NSButton(title: "Edit…", target: nil, action: nil)
+    private let runConfigurationButton = NSButton(title: "Run", target: nil, action: nil)
+    private let closeConfigurationButton = NSButton(title: "Close configuration", target: nil, action: nil)
+    private let removeConfigurationButton = NSButton(title: "Remove", target: nil, action: nil)
     private var configurations: [WindowConfiguration] = {
         guard let data = UserDefaults.standard.data(forKey: "windowConfigurations") else { return [] }
         return (try? JSONDecoder().decode([WindowConfiguration].self, from: data)) ?? []
@@ -352,30 +352,31 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     private var configurationSessions: [UUID: [UUID: ConfigurationAssignment]] = [:]
     private var configurationRunning = false
     private var pendingConfigurationReturn = false
-    private let addApplicationButton = NSButton(title: "Dodaj aplikację…", target: nil, action: nil)
-    private let addScriptButton = NSButton(title: "Dodaj skrypt…", target: nil, action: nil)
-    private let openApplicationButton = NSButton(title: "Otwórz", target: nil, action: nil)
-    private let removeApplicationButton = NSButton(title: "Usuń z listy", target: nil, action: nil)
+    private let addApplicationButton = NSButton(title: "Add application…", target: nil, action: nil)
+    private let addScriptButton = NSButton(title: "Add script…", target: nil, action: nil)
+    private let openApplicationButton = NSButton(title: "Open", target: nil, action: nil)
+    private let removeApplicationButton = NSButton(title: "Remove from list", target: nil, action: nil)
     private var launcherEntries = LauncherEntry.decodeSaved(UserDefaults.standard.data(forKey: "launcherEntries"),
         legacyPaths: UserDefaults.standard.stringArray(forKey: "launcherApplicationPaths") ?? [])
     private var runningScripts = Set<UUID>()
     private var openingApplication = false
-    private let refreshButton = NSButton(title: "Odśwież", target: nil, action: nil)
-    private let filterMenuItem = NSMenuItem(title: "Tylko na ekranie", action: nil, keyEquivalent: "")
-    private let unavailableFilterMenuItem = NSMenuItem(title: "Ukryj niedostępne", action: nil, keyEquivalent: "")
-    private let moveButton = NSButton(title: "Przesuń", target: nil, action: nil)
+    private let refreshButton = NSButton(title: "Refresh", target: nil, action: nil)
+    private let helpButton = NSButton(title: "?", target: nil, action: nil)
+    private let filterMenuItem = NSMenuItem(title: "On-screen only", action: nil, keyEquivalent: "")
+    private let unavailableFilterMenuItem = NSMenuItem(title: "Hide unavailable", action: nil, keyEquivalent: "")
+    private let moveButton = NSButton(title: "Move", target: nil, action: nil)
     private let monitorPicker = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let transferButton = NSButton(title: "Przenieś na monitor", target: nil, action: nil)
-    private let minimizeButton = NSButton(title: "Minimalizuj", target: nil, action: nil)
-    private let restoreButton = NSButton(title: "Przywróć", target: nil, action: nil)
-    private let normalizeButton = NSButton(title: "Normalizuj", target: nil, action: nil)
-    private let maximizeButton = NSButton(title: "Maksymalizuj", target: nil, action: nil)
-    private let closeButton = NSButton(title: "Zamknij", target: nil, action: nil)
+    private let transferButton = NSButton(title: "Move to monitor", target: nil, action: nil)
+    private let minimizeButton = NSButton(title: "Minimize", target: nil, action: nil)
+    private let restoreButton = NSButton(title: "Restore", target: nil, action: nil)
+    private let normalizeButton = NSButton(title: "Normalize", target: nil, action: nil)
+    private let maximizeButton = NSButton(title: "Maximize", target: nil, action: nil)
+    private let closeButton = NSButton(title: "Close", target: nil, action: nil)
     private let xField = NSTextField(string: "")
     private let yField = NSTextField(string: "")
     private let permissionLabel = NSTextField(labelWithString: "")
     private let captureLabel = NSTextField(wrappingLabelWithString: "")
-    private let selectionLabel = NSTextField(labelWithString: "Wybierz okno z listy")
+    private let selectionLabel = NSTextField(labelWithString: "Select a window from the list")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
     private let progress = NSProgressIndicator()
@@ -418,19 +419,19 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Zakończ WindowMover", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit WindowMover", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menu.addItem(appItem)
         let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "Edycja")
-        editMenu.addItem(withTitle: "Cofnij", action: Selector(("undo:")), keyEquivalent: "z")
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Wytnij", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Kopiuj", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Wklej", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Zaznacz wszystko", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
-        let refreshItem = NSMenuItem(title: "Odśwież", action: #selector(refreshClicked), keyEquivalent: "r")
+        let refreshItem = NSMenuItem(title: "Refresh", action: #selector(refreshClicked), keyEquivalent: "r")
         refreshItem.keyEquivalentModifierMask = [.shift]
         refreshItem.target = self
         editMenu.addItem(refreshItem)
@@ -441,9 +442,9 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         }
         filterMenuItem.state = model.onlyOnScreen ? .on : .off
         unavailableFilterMenuItem.state = model.hideUnavailable ? .on : .off
-        unavailableFilterMenuItem.toolTip = "Ukrywa wiersze z niedostępne w kolumnie Zminimalizowane."
+        unavailableFilterMenuItem.toolTip = "Hide rows with an unavailable Minimized state."
         editMenu.addItem(.separator())
-        let settingsItem = NSMenuItem(title: "Ustawienia Dostępności…", action: #selector(openSettings), keyEquivalent: "")
+        let settingsItem = NSMenuItem(title: "Accessibility Settings…", action: #selector(openSettings), keyEquivalent: "")
         settingsItem.target = self
         editMenu.addItem(settingsItem)
         editItem.submenu = editMenu
@@ -473,12 +474,22 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
 
         let heading = NSTextField(labelWithString: ">_ WindowMover")
         heading.font = .systemFont(ofSize: 24, weight: .semibold)
-        let subtitle = NSTextField(labelWithString: "Wybierz okno i ustaw jego pozycję na monitorach.")
+        let subtitle = NSTextField(labelWithString: "Select a window and arrange it across your monitors.")
         subtitle.textColor = .secondaryLabelColor
         let headingStack = NSStackView(views: [heading, subtitle])
         headingStack.orientation = .vertical
         headingStack.alignment = .leading
         headingStack.spacing = 5
+        helpButton.target = self
+        helpButton.action = #selector(showKeyboardShortcuts)
+        helpButton.bezelStyle = .circular
+        helpButton.toolTip = "Show keyboard shortcuts"
+        helpButton.setAccessibilityLabel("Keyboard shortcuts")
+        helpButton.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        helpButton.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        let headingRow = NSStackView(views: [headingStack, spacer(), helpButton])
+        headingRow.alignment = .centerY
+        headingRow.spacing = 12
 
         permissionLabel.font = .systemFont(ofSize: 13, weight: .medium)
         let permissionRow = NSStackView(views: [permissionLabel, spacer()])
@@ -489,7 +500,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
         refreshButton.bezelStyle = .rounded
-        refreshButton.toolTip = "Odśwież listę okien (Shift+R)."
+        refreshButton.toolTip = "Refresh the window list (Shift+R)."
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
@@ -498,12 +509,12 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         countLabel.textColor = .secondaryLabelColor
 
         let columns: [(String, String, CGFloat)] = [
-            ("application", "Aplikacja", 160), ("id", "ID", 75),
-            ("minimized", "Zminimalizowane", 145), ("monitor", "Monitor", 180),
-            ("x", "X", 80), ("y", "Y", 80), ("width", "Szer.", 80),
-            ("height", "Wys.", 80), ("pid", "PID", 70),
-            ("onScreen", "Na ekranie", 95), ("title", "Tytuł", 240),
-            ("monitorId", "ID monitora", 100)
+            ("application", "Application", 160), ("id", "ID", 75),
+            ("minimized", "Minimized", 145), ("monitor", "Monitor", 180),
+            ("x", "X", 80), ("y", "Y", 80), ("width", "Width", 80),
+            ("height", "Height", 80), ("pid", "PID", 70),
+            ("onScreen", "On screen", 95), ("title", "Title", 240),
+            ("monitorId", "Monitor ID", 100)
         ]
         for (id, title, width) in columns {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
@@ -524,7 +535,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         table.allowsEmptySelection = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.rowHeight = 28
-        table.setAccessibilityLabel("Okna aplikacji")
+        table.setAccessibilityLabel("Application windows")
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -535,8 +546,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
 
         selectionLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         selectionLabel.lineBreakMode = .byTruncatingMiddle
-        for (field, label) in [(xField, "Pozycja X"), (yField, "Pozycja Y")] {
-            field.placeholderString = "np. -300.5"
+        for (field, label) in [(xField, "Position X"), (yField, "Position Y")] {
+            field.placeholderString = "e.g. -300.5"
             field.delegate = self
             field.setAccessibilityLabel(label)
             field.widthAnchor.constraint(equalToConstant: 130).isActive = true
@@ -554,10 +565,10 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         normalizeButton.target = self
         normalizeButton.action = #selector(normalizeClicked)
         for button in [minimizeButton, restoreButton, normalizeButton, maximizeButton] { button.bezelStyle = .rounded }
-        maximizeButton.toolTip = "Dopasuj do obszaru roboczego bieżącego monitora, bez trybu pełnoekranowego."
-        minimizeButton.toolTip = "Zminimalizuj wybrane okno do Docka."
-        restoreButton.toolTip = "Przywróć wybrane okno z Docka, zachowując jego monitor, pozycję i rozmiar."
-        normalizeButton.toolTip = "Przywróć rozmiar i pozycję sprzed maksymalizacji w WindowMover albo przełącz systemowe powiększenie okna."
+        maximizeButton.toolTip = "Fit the window to its current monitor's usable area without entering fullscreen."
+        minimizeButton.toolTip = "Minimize the selected window to the Dock."
+        restoreButton.toolTip = "Restore the selected window from the Dock, preserving its monitor, position, and size."
+        normalizeButton.toolTip = "Restore the frame saved before maximizing in WindowMover, or toggle the window's native zoom."
         let positionRow = NSStackView(views: [NSTextField(labelWithString: "X"), xField,
                                              NSTextField(labelWithString: "Y"), yField, moveButton,
                                              spacer(), minimizeButton, restoreButton, normalizeButton, maximizeButton])
@@ -567,23 +578,23 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         transferButton.target = self
         transferButton.action = #selector(transferClicked)
         transferButton.bezelStyle = .rounded
-        transferButton.toolTip = "Przenieś wybrane okno na monitor. Cmd+1…Cmd+9 wybiera monitor według pozycji na liście."
+        transferButton.toolTip = "Move the selected window to a monitor. Cmd+1…Cmd+9 selects its position in the list."
         closeButton.target = self
         closeButton.action = #selector(closeClicked)
         closeButton.bezelStyle = .rounded
-        closeButton.toolTip = "Zamknij wybrane okno po potwierdzeniu (Delete)."
+        closeButton.toolTip = "Close the selected window after confirmation (Delete)."
         let monitorRow = NSStackView(views: [NSTextField(labelWithString: "Monitor"), monitorPicker,
                                             transferButton, spacer(), closeButton])
         monitorRow.spacing = 10
-        let hint = NSTextField(wrappingLabelWithString: "X/Y ustawiają bezwzględną pozycję lewego górnego rogu w punktach (X w prawo, Y w dół). Przenoszenie na monitor centruje okno bez zmiany rozmiaru.")
+        let hint = NSTextField(wrappingLabelWithString: "X/Y set the absolute top-left position in points (X rightward, Y downward). Moving to a monitor centers the window without resizing it.")
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         statusLabel.font = .systemFont(ofSize: 13)
-        statusLabel.setAccessibilityLabel("Wynik operacji")
+        statusLabel.setAccessibilityLabel("Operation result")
 
-        let applicationsHeading = NSTextField(labelWithString: ">_ Aplikacje do uruchomienia")
-        let applicationsHint = NSTextField(wrappingLabelWithString: "Dodaj aplikację lub skrypt, zaznacz wpis i kliknij Otwórz.")
-        for (id, title, width) in [("name", "Aplikacja / skrypt", CGFloat(240)), ("path", "Ścieżka / polecenie", CGFloat(700))] {
+        let applicationsHeading = NSTextField(labelWithString: ">_ Applications to launch")
+        let applicationsHint = NSTextField(wrappingLabelWithString: "Add an application or script, select an entry, and click Open.")
+        for (id, title, width) in [("name", "Application / script", CGFloat(240)), ("path", "Path / command", CGFloat(700))] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.headerCell = TerminalHeaderCell(textCell: title)
             column.width = width
@@ -597,7 +608,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         applicationsTable.gridColor = TerminalTheme.panel
         applicationsTable.rowHeight = 28
         applicationsTable.allowsMultipleSelection = false
-        applicationsTable.setAccessibilityLabel("Aplikacje do uruchomienia")
+        applicationsTable.setAccessibilityLabel("Applications to launch")
         let applicationsScroll = NSScrollView()
         applicationsScroll.documentView = applicationsTable
         applicationsScroll.hasVerticalScroller = true
@@ -613,14 +624,14 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             button.action = action
             button.bezelStyle = .rounded
         }
-        removeApplicationButton.toolTip = "Usuwa tylko zapisany wpis, bez kasowania plików z dysku."
+        removeApplicationButton.toolTip = "Remove the saved entry without deleting files from disk."
         let addLauncherRow = NSStackView(views: [addApplicationButton, addScriptButton, spacer()])
         addLauncherRow.spacing = 10
         let applicationsToolbar = NSStackView(views: [openApplicationButton, spacer(), removeApplicationButton])
         applicationsToolbar.spacing = 10
-        let configurationsHeading = NSTextField(labelWithString: ">_ Konfiguracje")
-        let configurationsHint = NSTextField(wrappingLabelWithString: "Uruchom zestaw aplikacji na wybranych monitorach.")
-        for (id, title, width) in [("name", "Konfiguracja", CGFloat(180)), ("layout", "Układ / okna", CGFloat(400))] {
+        let configurationsHeading = NSTextField(labelWithString: ">_ Configurations")
+        let configurationsHint = NSTextField(wrappingLabelWithString: "Launch a set of applications on selected monitors.")
+        for (id, title, width) in [("name", "Configuration", CGFloat(180)), ("layout", "Layout / windows", CGFloat(400))] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.headerCell = TerminalHeaderCell(textCell: title)
             column.width = width
@@ -634,7 +645,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         configurationsTable.gridColor = TerminalTheme.panel
         configurationsTable.rowHeight = 28
         configurationsTable.allowsMultipleSelection = false
-        configurationsTable.setAccessibilityLabel("Konfiguracje aplikacji")
+        configurationsTable.setAccessibilityLabel("Application configurations")
         let configurationsScroll = NSScrollView()
         configurationsScroll.documentView = configurationsTable
         configurationsScroll.hasVerticalScroller = true
@@ -671,7 +682,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         lowerTables.distribution = .fillEqually
         lowerTables.spacing = 16
         configurationsScroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
-        let root = NSStackView(views: [headingStack, permissionRow, captureLabel, toolbar, scroll,
+        let root = NSStackView(views: [headingRow, permissionRow, captureLabel, toolbar, scroll,
                                       selectionLabel, positionRow, monitorRow, hint, lowerTables, statusLabel])
         root.orientation = .vertical
         root.alignment = .leading
@@ -689,7 +700,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             progress.widthAnchor.constraint(equalToConstant: 16),
             progress.heightAnchor.constraint(equalToConstant: 16)
         ])
-        for view in [permissionRow, captureLabel, toolbar, scroll, selectionLabel, positionRow, monitorRow, hint,
+        for view in [headingRow, permissionRow, captureLabel, toolbar, scroll, selectionLabel, positionRow, monitorRow, hint,
                      lowerTables, statusLabel] {
             view.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         }
@@ -698,6 +709,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         TerminalTheme.style(root)
         heading.font = .monospacedSystemFont(ofSize: 24, weight: .semibold)
         heading.textColor = TerminalTheme.accent
+        helpButton.font = .monospacedSystemFont(ofSize: 15, weight: .semibold)
         applicationsHeading.textColor = TerminalTheme.accent
         configurationsHeading.textColor = TerminalTheme.accent
         configurationsHint.textColor = TerminalTheme.muted
@@ -720,11 +732,60 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         table.confirmSelection = { [weak self] in self?.focusSelectedWindow() }
         applicationsTable.confirmSelection = { [weak self] in self?.openApplicationClicked() }
         configurationsTable.confirmSelection = { [weak self] in self?.runConfigurationClicked() }
-        configurationsTable.toolTip = "3: konfiguracje. Spacja: okna. Enter: uruchom konfigurację."
+        configurationsTable.toolTip = "3: configurations. Space: windows. Enter: run the selected configuration."
         table.showActions = { [weak self] in self?.showWindowActions() }
-        table.toolTip = "1: przejdź do okien. 2 lub spacja: przejdź do aplikacji. Enter: pokaż wybrane okno i przywróć je, jeśli jest zminimalizowane. Shift+Enter: wybierz akcję. Delete: zamknij wybrane okno po potwierdzeniu."
-        applicationsTable.toolTip = "2: aplikacje. 3 lub spacja: konfiguracje. 1: okna. Enter: otwórz wybrany wpis."
+        table.toolTip = "1: windows. 2 or Space: applications. Enter: activate the selected window and restore it if minimized. Shift+Enter: choose an action. Delete: close the selected window after confirmation."
+        applicationsTable.toolTip = "2: applications. 3 or Space: configurations. 1: windows. Enter: open the selected entry."
         updateControls()
+    }
+
+    @objc private func showKeyboardShortcuts() {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Keyboard shortcuts"
+        alert.informativeText = "Shortcuts apply while WindowMover has keyboard focus."
+        let text = NSTextField(wrappingLabelWithString: """
+        TABLES
+        1 / 2 / 3       Windows / Applications / Configurations
+        Space           Next table
+        ↑ / ↓           Select a row
+
+        SELECTED WINDOW
+        Enter           Focus the window; restore it if minimized
+        Shift+Enter     Open the actions panel
+        Delete          Close the window after confirmation
+        Cmd+1…Cmd+9     Move to monitor by its list position
+        Shift+R         Refresh the window list
+
+        ACTIONS PANEL
+        ↑ / ↓           Select an action
+        Enter           Run the selected action
+        Esc             Close the panel and return to the table
+        Cmd+1…Cmd+9     Move the assigned window to a monitor
+        Focus           Close the panel and focus the window
+
+        APPLICATIONS, SCRIPTS & CONFIGURATIONS
+        Enter           Open an entry or run a configuration
+
+        Text fields accept digits normally.
+        In close confirmations: Enter = Yes, Esc = No.
+        """)
+        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        text.textColor = TerminalTheme.text
+        text.isSelectable = true
+        text.preferredMaxLayoutWidth = 540
+        text.frame = NSRect(x: 0, y: 0, width: 540, height: 370)
+        text.setAccessibilityLabel("Keyboard shortcuts reference")
+        alert.accessoryView = text
+        alert.addButton(withTitle: "Close")
+        alert.window.appearance = NSAppearance(named: .darkAqua)
+        let previousResponder = window.firstResponder
+        alert.beginSheetModal(for: window) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self, !self.busy else { return }
+                if let previousResponder = previousResponder { self.window.makeFirstResponder(previousResponder) }
+            }
+        }
     }
 
     private func focusTable(at position: Int) {
@@ -756,24 +817,24 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         let tableScrollOrigin = table.enclosingScrollView?.contentView.bounds.origin ?? .zero
         updatePermissions()
         guard trusted else {
-            showStatus("Włącz Dostępność dla WindowMover, aby wykonywać akcje na oknie.", error: true)
+            showStatus("Enable Accessibility for WindowMover to perform window actions.", error: true)
             return
         }
         let panel = WindowActionPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 400),
                             styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Akcje okna"
+        panel.title = "Window actions"
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.backgroundColor = TerminalTheme.background
         panel.level = .floating
         panel.hidesOnDeactivate = false
         let picker = WindowActionPickerView(
-            windowDescription: "\(selected.application) · ID \(selected.windowId) · \(selected.title ?? "bez tytułu")",
+            windowDescription: "\(selected.application) · ID \(selected.windowId) · \(selected.title ?? "untitled")",
             options: [
-                .init(title: "Fokus", action: .focus, enabled: trusted),
-                .init(title: "Minimalizuj", action: .minimize, enabled: minimizeButton.isEnabled),
-                .init(title: "Przywróć", action: .restore, enabled: restoreButton.isEnabled),
-                .init(title: "Normalizuj", action: .normalize, enabled: normalizeButton.isEnabled),
-                .init(title: "Maksymalizuj", action: .maximize, enabled: maximizeButton.isEnabled)
+                .init(title: "Focus", action: .focus, enabled: trusted),
+                .init(title: "Minimize", action: .minimize, enabled: minimizeButton.isEnabled),
+                .init(title: "Restore", action: .restore, enabled: restoreButton.isEnabled),
+                .init(title: "Normalize", action: .normalize, enabled: normalizeButton.isEnabled),
+                .init(title: "Maximize", action: .maximize, enabled: maximizeButton.isEnabled)
             ])
         panel.contentView = picker
         var focusAfterClosing = false
@@ -809,7 +870,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 // Activate only after the sheet has closed, so it cannot take focus back.
                 self.focusSelectedWindow(selectedWindow: selected)
             } else {
-                self.pendingTableReturn = (WindowKey(selected), tableScrollOrigin)
+                self.pendingTableReturn = (WindowTableSelectionRequest(preferred: WindowKey(selected)), tableScrollOrigin, false)
                 // A refresh disables the table and can discard first-responder status.
                 // Restore it after queued work finishes and after AppKit dismisses the sheet.
                 if self.busy {
@@ -840,11 +901,16 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.busy, self.actionPanel == nil,
                   self.window.attachedSheet == nil, let saved = self.pendingTableReturn else { return }
+            if saved.activate, !NSApp.isActive {
+                // Activation triggers another refresh; keep the request until that refresh completes.
+                NSApp.activate(ignoringOtherApps: true)
+                return
+            }
             self.pendingTableReturn = nil
-            let selected = self.rows.first { WindowKey($0) == saved.key }
-            self.model.select(selected)
+            let selectedIndex = saved.selection.index(in: self.rows)
+            self.model.select(selectedIndex.map { self.rows[$0] })
             self.reloading = true
-            if let index = self.rows.firstIndex(where: { WindowKey($0) == saved.key }) {
+            if let index = selectedIndex {
                 self.table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
                 if let scroll = self.table.enclosingScrollView {
                     let clip = scroll.contentView
@@ -867,13 +933,13 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         guard !busy else { return }
         updatePermissions()
         guard trusted else {
-            showStatus("Włącz Dostępność dla WindowMover, aby aktywować wybrane okno.", error: true)
+            showStatus("Enable Accessibility for WindowMover to activate the selected window.", error: true)
             return
         }
         guard let selected = selectedWindow ?? model.selectedWindow else { return }
         busy = true
         updateControls()
-        showStatus("Aktywowanie okna \(selected.windowId)…")
+        showStatus("Activating window \(selected.windowId)…")
         worker.async {
             let result = Result { () throws -> AXUIElement in
                 let element = try resolveWindow(selected.windowId, expectedPID: selected.pid)
@@ -881,7 +947,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 let minimized = try retryAccessibilityRead { try target.isMinimized() }
                 if minimized {
                     guard try restoreWindow(target: target) else {
-                        throw ScriptError("Nie potwierdzono przywrócenia okna. Spróbuj ponownie po odświeżeniu listy.")
+                        throw ScriptError("Window restoration was not confirmed. Try again after refreshing the list.")
                     }
                 }
                 return element
@@ -894,7 +960,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 case .success(let element):
                     guard let app = NSRunningApplication(processIdentifier: selected.pid),
                           app.activate(options: [.activateIgnoringOtherApps]) else {
-                        self.showStatus("Nie udało się aktywować aplikacji wybranego okna.", error: true)
+                        self.showStatus("Could not activate the selected window's application.", error: true)
                         self.finishAction()
                         return
                     }
@@ -906,8 +972,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                         let error = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
                         DispatchQueue.main.async {
                             self.showStatus(error == .success
-                                ? "Aktywowano okno \(selected.windowId)."
-                                : "Aktywowano aplikację, ale nie udało się wysunąć wybranego okna (Accessibility \(error.rawValue)).",
+                                ? "Activated window \(selected.windowId)."
+                                : "Activated the application, but could not raise the selected window (Accessibility \(error.rawValue)).",
                                 error: error != .success)
                             self.finishAction()
                         }
@@ -925,11 +991,11 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
 
     private func updatePermissions() {
         trusted = AXIsProcessTrusted()
-        permissionLabel.stringValue = trusted ? "● Dostępność: włączona" : "● Dostępność: wymaga włączenia dla WindowMover"
+        permissionLabel.stringValue = trusted ? "● Accessibility: enabled" : "● Accessibility: enable access for WindowMover"
         permissionLabel.textColor = trusted ? TerminalTheme.accent : TerminalTheme.warning
         captureLabel.stringValue = CGPreflightScreenCaptureAccess()
-            ? "Tytuły okien: dostęp do nagrywania ekranu jest włączony."
-            : "Tytuły innych aplikacji mogą być niedostępne. Opcjonalnie włącz nagrywanie ekranu dla WindowMover; nie jest wymagane do przesuwania."
+            ? "Window titles: Screen Recording access is enabled."
+            : "Other applications' window titles may be unavailable. Optionally enable Screen Recording for WindowMover; moving windows does not require it."
         updateControls()
     }
 
@@ -947,12 +1013,12 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         let configurationReady = !busy && !configurationRunning
         addConfigurationButton.isEnabled = !configurationRunning && !launcherEntries.isEmpty
         editConfigurationButton.isEnabled = !configurationRunning && selectedConfiguration != nil
-        editConfigurationButton.toolTip = "Edytuj pozycje i układ wybranej konfiguracji."
+        editConfigurationButton.toolTip = "Edit the selected configuration's entries and layout."
         runConfigurationButton.isEnabled = configurationReady && trusted && selectedConfiguration != nil
             && !openingApplication && runningScripts.isEmpty
         closeConfigurationButton.isEnabled = configurationReady && trusted && assignedCount > 0
         removeConfigurationButton.isEnabled = !configurationRunning && selectedConfiguration != nil
-        removeConfigurationButton.toolTip = "Usuń definicję konfiguracji. Jej otwarte okna pozostają otwarte."
+        removeConfigurationButton.toolTip = "Remove the configuration definition. Its open windows remain open."
         configurationsTable.isEnabled = !configurationRunning
         let hasSelection = model.selectedWindow != nil
         refreshButton.isEnabled = !busy
@@ -996,8 +1062,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
 
     private var emptyListMessage: String {
         model.hideUnavailable
-            ? "Brak okien spełniających filtry. Odznacz Ukryj niedostępne, aby zobaczyć także okna bez odczytanego stanu minimalizacji."
-            : "Brak okien spełniających filtr."
+            ? "No windows match the filters. Disable Hide unavailable to include windows without a readable minimization state."
+            : "No windows match the filter."
     }
 
     private func reloadRows() {
@@ -1010,7 +1076,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             table.deselectAll(nil)
         }
         reloading = false
-        countLabel.stringValue = "Okna: \(rows.count)"
+        countLabel.stringValue = "Windows: \(rows.count)"
         updateSelectionFields()
     }
 
@@ -1020,7 +1086,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             xField.stringValue = String(selected.bounds.x)
             yField.stringValue = String(selected.bounds.y)
         } else {
-            selectionLabel.stringValue = "Wybierz okno z listy"
+            selectionLabel.stringValue = "Select a window from the list"
             xField.stringValue = ""
             yField.stringValue = ""
         }
@@ -1045,7 +1111,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             monitorPicker.selectItem(at: index)
         }
         if displays.isEmpty {
-            monitorPicker.addItem(withTitle: "Brak dostępnych monitorów")
+            monitorPicker.addItem(withTitle: "No monitors available")
         }
         updateControls()
     }
@@ -1067,7 +1133,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         let pinnedWindow = actionWindow
         busy = true
         updateControls()
-        if !keepingStatus { showStatus("Pobieranie listy okien…") }
+        if !keepingStatus { showStatus("Reading the window list…") }
         worker.async {
             let result = Result { () throws -> ([WindowInfo], [WindowKey: Bool]) in
                 let windows = try readWindows(displays: displays)
@@ -1088,9 +1154,9 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                     self.reloadRows()
                     if !keepingStatus {
                         if previousSelection != nil && self.model.selected == nil {
-                            self.showStatus("Wybrane okno nie jest już dostępne. Wybierz inne okno.")
+                            self.showStatus("The selected window is no longer available. Select another window.")
                         } else {
-                            self.showStatus(self.rows.isEmpty ? self.emptyListMessage : "Wybierz okno, wpisz X i Y, a następnie kliknij Przesuń.")
+                            self.showStatus(self.rows.isEmpty ? self.emptyListMessage : "Select a window, enter X and Y, then click Move.")
                         }
                     }
                 case .failure(let error):
@@ -1140,14 +1206,14 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             model.setHideUnavailable(!model.hideUnavailable)
         } else { return }
         reloadRows()
-        showStatus(rows.isEmpty ? emptyListMessage : "Lista została przefiltrowana.")
+        showStatus(rows.isEmpty ? emptyListMessage : "Filters applied.")
         refresh(keepingStatus: true)
     }
 
     @objc private func openSettings() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
         if !NSWorkspace.shared.open(url) {
-            showStatus("Otwórz Ustawienia systemowe → Prywatność i ochrona → Dostępność i włącz WindowMover.", error: true)
+            showStatus("Open System Settings → Privacy & Security → Accessibility and enable WindowMover.", error: true)
             refresh(keepingStatus: true)
         }
     }
@@ -1162,11 +1228,11 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         // Rebuild both the dropdown and shortcut mapping from the same current screen list.
         updateDisplayMenu()
         guard displays.indices.contains(position - 1) else {
-            showStatus("Brak monitora na pozycji \(position). Dostępne monitory: \(displays.count).", error: true)
+            showStatus("No monitor at position \(position). Available monitors: \(displays.count).", error: true)
             return
         }
         guard (actionWindow ?? model.selectedWindow) != nil else {
-            showStatus("Wybierz okno z listy, aby przenieść je na monitor.")
+            showStatus("Select a window to move it to a monitor.")
             return
         }
         monitorPicker.selectItem(at: position - 1)
@@ -1178,7 +1244,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         // Refresh usable areas immediately before transfer: the Dock or menu bar may have changed.
         let currentDisplays = connectedDisplays()
         guard let target = currentDisplays.first(where: { $0.monitor.id == id }) else {
-            showStatus("Monitor został odłączony. Wybierz inny monitor.", error: true)
+            showStatus("The monitor was disconnected. Select another monitor.", error: true)
             refresh(keepingStatus: true)
             return
         }
@@ -1195,28 +1261,32 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         updatePermissions()
         guard trusted, let selected = model.selectedWindow else { return }
         let scrollOrigin = table.enclosingScrollView?.contentView.bounds.origin ?? .zero
+        let closeRow = rows.firstIndex(where: { WindowKey($0) == WindowKey(selected) }) ?? table.selectedRow
+        let selectionAfterClose = WindowTableSelectionRequest.afterClosing(row: closeRow, windows: rows)
         busy = true
         updateControls()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Czy na pewno zamknąć to okno?"
-        alert.informativeText = "\(selected.application) · ID \(selected.windowId)\n\(selected.title ?? "Bez tytułu")"
-        let yesButton = alert.addButton(withTitle: "Tak")
+        alert.messageText = "Are you sure you want to close this window?"
+        alert.informativeText = "\(selected.application) · ID \(selected.windowId)\n\(selected.title ?? "Untitled")"
+        let yesButton = alert.addButton(withTitle: "Yes")
         yesButton.keyEquivalent = "\r"
-        alert.addButton(withTitle: "Nie").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "No").keyEquivalent = "\u{1b}"
         alert.window.appearance = NSAppearance(named: .darkAqua)
         alert.window.defaultButtonCell = yesButton.cell as? NSButtonCell
         alert.window.initialFirstResponder = yesButton
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self = self else { return }
-            self.pendingTableReturn = (WindowKey(selected), scrollOrigin)
+            let confirmed = response == .alertFirstButtonReturn
+            self.pendingTableReturn = (confirmed ? selectionAfterClose : WindowTableSelectionRequest(preferred: WindowKey(selected)),
+                                       scrollOrigin, true)
             guard response == .alertFirstButtonReturn else {
                 self.busy = false
-                self.showStatus("Anulowano zamknięcie okna \(selected.windowId).")
+                self.showStatus("Cancelled closing window \(selected.windowId).")
                 self.refresh(keepingStatus: self.pendingRefresh.take() ?? true)
                 return
             }
-            self.showStatus("Zamykanie okna \(selected.windowId)…")
+            self.showStatus("Closing window \(selected.windowId)…")
             self.worker.async {
                 let result = Result { () throws -> CloseRequestResult in
                     let element = try resolveWindow(selected.windowId, expectedPID: selected.pid)
@@ -1226,11 +1296,11 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 DispatchQueue.main.async {
                     switch result {
                     case .success(.submitted):
-                        self.showStatus("Wysłano polecenie zamknięcia okna \(selected.windowId). Jeśli aplikacja pyta o zapis zmian, odpowiedz w jej oknie dialogowym.")
+                        self.showStatus("Requested closure of window \(selected.windowId). If the application asks to save changes, answer its dialog.")
                     case .success(.closed):
-                        self.showStatus("Okno \(selected.windowId) zostało zamknięte.")
+                        self.showStatus("Window \(selected.windowId) was closed.")
                     case .success(.unconfirmed):
-                        self.showStatus("Nie potwierdzono zamknięcia okna \(selected.windowId) (Accessibility -25204). Sprawdź, czy aplikacja czeka na zapis zmian. Polecenia nie ponowiono.", error: true)
+                        self.showStatus("Closure of window \(selected.windowId) was not confirmed (Accessibility -25204). Check for a save dialog. The command was not repeated.", error: true)
                     case .failure(let error):
                         self.showStatus(String(describing: error), error: true)
                     }
@@ -1261,10 +1331,10 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         updateControls()
         switch action {
         case .focus: return // Routed through focusSelectedWindow above.
-        case .maximize: showStatus("Maksymalizowanie okna \(selected.windowId)…")
-        case .minimize: showStatus("Minimalizowanie okna \(selected.windowId)…")
-        case .restore: showStatus("Przywracanie okna \(selected.windowId)…")
-        case .normalize: showStatus("Normalizowanie okna \(selected.windowId)…")
+        case .maximize: showStatus("Maximizing window \(selected.windowId)…")
+        case .minimize: showStatus("Minimizing window \(selected.windowId)…")
+        case .restore: showStatus("Restoring window \(selected.windowId)…")
+        case .normalize: showStatus("Normalizing window \(selected.windowId)…")
         }
         worker.async {
             let result = Result { () throws -> (String, Bool) in
@@ -1273,7 +1343,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                     window = try resolveWindow(selected.windowId, expectedPID: selected.pid)
                 } catch {
                     // Resolution precedes all writes: distinguish it from a partial operation.
-                    throw ScriptError("\(error) Nie zmieniono stanu okna; lista zostanie odświeżona.")
+                    throw ScriptError("\(error) The window state was not changed; the list will refresh.")
                 }
                 let target = AccessibilityTarget(window: window)
                 let key = WindowKey(selected)
@@ -1282,18 +1352,18 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                     if let frame = self.framesBeforeMaximizing[key] {
                         let activeDisplays = currentDisplays.filter { CGDisplayIsActive($0.monitor.id) != 0 }
                         guard monitorForWindow(frame, displays: activeDisplays) != nil else {
-                            throw ScriptError("Monitor zapamiętanej pozycji jest niedostępny. Podłącz go ponownie przed normalizacją okna.")
+                            throw ScriptError("The monitor containing the saved position is unavailable. Reconnect it before normalizing the window.")
                         }
                         let restored = try restoreWindowFrame(frame, target: target)
                         if restored { self.framesBeforeMaximizing.removeValue(forKey: key) }
                         return restored
-                            ? ("Przywrócono rozmiar i pozycję okna \(selected.windowId) sprzed maksymalizacji.", false)
-                            : ("Aplikacja ograniczyła przywrócenie rozmiaru lub pozycji okna \(selected.windowId). Zachowano zapamiętany rozmiar; możesz spróbować ponownie.", true)
+                            ? ("Restored the size and position of window \(selected.windowId) from before maximization.", false)
+                            : ("The application constrained restoration of window \(selected.windowId). The saved frame is retained for another attempt.", true)
                     }
                     let acknowledged = try target.requestZoom()
                     return acknowledged
-                        ? ("Wysłano systemowe polecenie powiększenia/przywrócenia okna \(selected.windowId).", false)
-                        : ("Aplikacja nie potwierdziła zmiany wielkości okna \(selected.windowId) w terminie. Polecenia nie ponowiono; sprawdź wynik.", true)
+                        ? ("Sent the native zoom/restore command to window \(selected.windowId).", false)
+                        : ("The application did not confirm resizing window \(selected.windowId) in time. The command was not repeated; check the result.", true)
                 }
                 if action == .maximize {
                     let activeDisplays = currentDisplays.filter { CGDisplayIsActive($0.monitor.id) != 0 }
@@ -1305,19 +1375,19 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                     let maximized = try maximizeWindow(target: target, displays: activeDisplays)
                     let bounds = maximized.actual
                     return maximized.success
-                        ? ("Okno \(selected.windowId) dopasowano do monitora \(maximized.monitor.name) (ID \(maximized.monitor.id)).", false)
-                        : ("Aplikacja lub macOS ograniczyły maksymalizację. Pozycja: (\(bounds.x), \(bounds.y)), rozmiar: \(bounds.width) × \(bounds.height).", true)
+                        ? ("Window \(selected.windowId) was fitted to monitor \(maximized.monitor.name) (ID \(maximized.monitor.id)).", false)
+                        : ("The application or macOS constrained maximization. Position: (\(bounds.x), \(bounds.y)); size: \(bounds.width) × \(bounds.height).", true)
                 }
                 if action == .restore {
                     let restored = try restoreWindow(target: target)
                     return restored
-                        ? ("Okno \(selected.windowId) przywrócono z Docka. Zachowano jego monitor i pulpit.", false)
-                        : ("Wysłano polecenie przywrócenia okna \(selected.windowId), ale nie potwierdzono jeszcze jego stanu. Lista zostanie odświeżona.", true)
+                        ? ("Window \(selected.windowId) was restored from the Dock, preserving its monitor and Space.", false)
+                        : ("Requested restoration of window \(selected.windowId), but its state is not yet confirmed. The list will refresh.", true)
                 }
                 let minimized = try minimizeWindow(target: target)
                 return minimized
-                    ? ("Okno \(selected.windowId) zminimalizowano do Docka.", false)
-                    : ("Wysłano polecenie minimalizacji okna \(selected.windowId), ale nie potwierdzono jeszcze jego stanu. Lista zostanie odświeżona.", true)
+                    ? ("Window \(selected.windowId) was minimized to the Dock.", false)
+                    : ("Requested minimization of window \(selected.windowId), but its state is not yet confirmed. The list will refresh.", true)
             }
             DispatchQueue.main.async {
                 switch result {
@@ -1334,7 +1404,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         guard !busy else { return }
         updatePermissions()
         guard trusted else {
-            showStatus("Włącz Dostępność dla WindowMover w ustawieniach systemowych, a następnie wróć do aplikacji.", error: true)
+            showStatus("Enable Accessibility for WindowMover in System Settings, then return to the application.", error: true)
             refresh(keepingStatus: true)
             return
         }
@@ -1344,24 +1414,24 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         }
         busy = true
         updateControls()
-        showStatus("Ustawianie pozycji okna \(selected.windowId)…")
+        showStatus("Setting the position of window \(selected.windowId)…")
         worker.async {
             let result = Result { () throws -> (Position, MoveResult) in
                 let requested: Position
                 if let display = display {
                     guard CGDisplayIsActive(display.monitor.id) != 0 else {
-                        throw ScriptError("Monitor został odłączony. Odśwież listę i spróbuj ponownie.")
+                        throw ScriptError("The monitor was disconnected. Refresh the list and try again.")
                     }
                     // Re-read size: the selected window may have been resized since the last refresh.
                     let currentWindows = try readWindows(displays: [display])
                     guard let current = currentWindows.first(where: { WindowKey($0) == WindowKey(selected) }) else {
-                        throw ScriptError("Wybrane okno nie jest już dostępne. Odśwież listę.")
+                        throw ScriptError("The selected window is no longer available. Refresh the list.")
                     }
                     requested = try centeredPosition(window: current.bounds, on: display)
                 } else if let position = position {
                     requested = position
                 } else {
-                    throw ScriptError("Brak pozycji docelowej.")
+                    throw ScriptError("No target position was provided.")
                 }
                 let window = try resolveWindow(selected.windowId, expectedPID: selected.pid)
                 return try moveWindow(id: selected.windowId, to: requested, target: AccessibilityTarget(window: window))
@@ -1371,8 +1441,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 case .success(let (before, moved)):
                     let actual = moved.actualPosition
                     self.showStatus(moved.success
-                        ? "Okno \(moved.windowId): (\(before.x), \(before.y)) → (\(actual.x), \(actual.y))."
-                        : "Nie osiągnięto (\(moved.requestedPosition.x), \(moved.requestedPosition.y)). Pozycja faktyczna: (\(actual.x), \(actual.y)). Aplikacja lub macOS ograniczyły ruch.", error: !moved.success)
+                        ? "Window \(moved.windowId): (\(before.x), \(before.y)) → (\(actual.x), \(actual.y))."
+                        : "Could not reach (\(moved.requestedPosition.x), \(moved.requestedPosition.y)). Actual position: (\(actual.x), \(actual.y)). The application or macOS constrained the move.", error: !moved.success)
                 case .failure(let error):
                     self.showStatus(String(describing: error), error: true)
                 }
@@ -1389,7 +1459,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     private func saveConfigurations() {
         do {
             UserDefaults.standard.set(try JSONEncoder().encode(configurations), forKey: "windowConfigurations")
-        } catch { showStatus("Nie udało się zapisać konfiguracji: \(error.localizedDescription)", error: true) }
+        } catch { showStatus("Could not save configurations: \(error.localizedDescription)", error: true) }
     }
 
     @objc private func addConfigurationClicked() { editConfiguration(nil) }
@@ -1403,12 +1473,12 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
               configuration != nil || !launcherEntries.isEmpty else { return }
         let editor = ConfigurationEditorView(launchers: launcherEntries, displays: connectedDisplays(), configuration: configuration)
         let alert = NSAlert()
-        alert.messageText = configuration == nil ? "Dodaj konfigurację" : "Edytuj konfigurację"
-        alert.informativeText = "Każda pozycja przypisuje jedno okno do monitora i trybu wielkości."
+        alert.messageText = configuration == nil ? "Add configuration" : "Edit configuration"
+        alert.informativeText = "Each item assigns one window to a monitor and a size mode."
         alert.accessoryView = editor
-        let save = alert.addButton(withTitle: "Zapisz")
+        let save = alert.addButton(withTitle: "Save")
         save.isEnabled = editor.configuration != nil
-        alert.addButton(withTitle: "Anuluj").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         editor.validityChanged = { [weak save] valid in save?.isEnabled = valid }
         alert.window.appearance = NSAppearance(named: .darkAqua)
         alert.window.initialFirstResponder = editor.nameField
@@ -1446,21 +1516,21 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             configurationsTable.selectRowIndexes(IndexSet(integer: min(index, configurations.count - 1)), byExtendingSelection: false)
         }
         updateControls()
-        showStatus("Usunięto konfigurację \(configuration.name). Jej otwarte okna pozostają otwarte.")
+        showStatus("Removed configuration \(configuration.name). Its open windows remain open.")
     }
 
     @objc private func runConfigurationClicked() {
         guard !busy, !configurationRunning, !openingApplication, runningScripts.isEmpty,
               window.attachedSheet == nil, let configuration = selectedConfiguration else { return }
         updatePermissions()
-        guard trusted else { showStatus("Włącz Dostępność dla WindowMover, aby ustawiać okna konfiguracji.", error: true); return }
+        guard trusted else { showStatus("Enable Accessibility for WindowMover to arrange configuration windows.", error: true); return }
         let displays = connectedDisplays()
         let reserved = Set(configurationSessions.filter { $0.key != configuration.id }
             .flatMap { $0.value.values.map { WindowKey($0.window) } })
         configurationRunning = true
         busy = true
         updateControls()
-        showStatus("Uruchamianie konfiguracji \(configuration.name)…")
+        showStatus("Launching configuration \(configuration.name)…")
         configurationRunner.run(configuration, displays: displays, existing: configurationSessions[configuration.id] ?? [:],
                                 excluded: reserved, progress: { [weak self] text in self?.showStatus(text) }) { [weak self] result in
             self?.finishConfiguration(configuration, outcome: result)
@@ -1472,24 +1542,24 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
               let configuration = selectedConfiguration,
               let assignments = configurationSessions[configuration.id], !assignments.isEmpty else { return }
         updatePermissions()
-        guard trusted else { showStatus("Włącz Dostępność dla WindowMover, aby zamykać okna konfiguracji.", error: true); return }
+        guard trusted else { showStatus("Enable Accessibility for WindowMover to close configuration windows.", error: true); return }
         configurationRunning = true
         busy = true
         updateControls()
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Zamknąć okna konfiguracji „\(configuration.name)” ?"
-        alert.informativeText = "Dotyczy tylko \(assignments.count) przypisanych okien. Na pytania aplikacji o zapis zmian odpowiedz w ich oknach dialogowych."
-        let yes = alert.addButton(withTitle: "Tak")
+        alert.messageText = "Close the windows assigned to “\(configuration.name)”?"
+        alert.informativeText = "Only the \(assignments.count) assigned windows are affected. Answer any save prompts in the applications' dialogs."
+        let yes = alert.addButton(withTitle: "Yes")
         yes.keyEquivalent = "\r"
-        alert.addButton(withTitle: "Nie").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "No").keyEquivalent = "\u{1b}"
         alert.window.appearance = NSAppearance(named: .darkAqua)
         alert.window.initialFirstResponder = yes
         alert.window.defaultButtonCell = yes.cell as? NSButtonCell
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self = self else { return }
             if response == .alertFirstButtonReturn {
-                self.showStatus("Zamykanie okien konfiguracji \(configuration.name)…")
+                self.showStatus("Closing windows for configuration \(configuration.name)…")
                 self.configurationRunner.close(configuration, assignments: assignments) { [weak self] result in
                     self?.finishConfiguration(configuration, outcome: result)
                 }
@@ -1526,20 +1596,20 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             let data = try JSONEncoder().encode(launcherEntries)
             UserDefaults.standard.set(data, forKey: "launcherEntries")
         } catch {
-            showStatus("Nie udało się zapisać listy: \(error.localizedDescription)", error: true)
+            showStatus("Could not save the list: \(error.localizedDescription)", error: true)
         }
     }
 
     @objc private func addScriptClicked() {
         guard window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Dodaj skrypt"
-        alert.informativeText = "Nadaj nazwę i wpisz polecenie lub treść skryptu do uruchomienia."
+        alert.messageText = "Add script"
+        alert.informativeText = "Enter a name and a command or script to run."
         let editor = ScriptEditorView(frame: NSRect(x: 0, y: 0, width: 500, height: 280))
         alert.accessoryView = editor
-        let addButton = alert.addButton(withTitle: "Dodaj")
+        let addButton = alert.addButton(withTitle: "Add")
         addButton.isEnabled = false
-        alert.addButton(withTitle: "Anuluj").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         editor.validityChanged = { [weak addButton] valid in addButton?.isEnabled = valid }
         alert.window.appearance = NSAppearance(named: .darkAqua)
         alert.window.initialFirstResponder = editor.nameField
@@ -1561,7 +1631,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         guard !runningScripts.contains(entry.id) else { return }
         runningScripts.insert(entry.id)
         updateControls()
-        showStatus("Uruchamianie skryptu \(entry.name)…")
+        showStatus("Running script \(entry.name)…")
         DispatchQueue.global(qos: .utility).async {
             let result = Result { try runLauncherScript(entry.value) }
             DispatchQueue.main.async {
@@ -1569,14 +1639,14 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 self.updateControls()
                 switch result {
                 case .success(let result) where result.exitCode == 0:
-                    self.showStatus("Wykonano skrypt \(entry.name).")
+                    self.showStatus("Script \(entry.name) finished.")
                     self.refresh(keepingStatus: true)
                 case .success(let result):
                     let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
                         .components(separatedBy: .newlines).joined(separator: " · ")
-                    self.showStatus("Skrypt \(entry.name) zakończył się kodem \(result.exitCode). \(output.suffix(400))", error: true)
+                    self.showStatus("Script \(entry.name) exited with code \(result.exitCode). \(output.suffix(400))", error: true)
                 case .failure(let error):
-                    self.showStatus("Nie udało się uruchomić skryptu \(entry.name): \(error.localizedDescription)", error: true)
+                    self.showStatus("Could not run script \(entry.name): \(error.localizedDescription)", error: true)
                 }
             }
         }
@@ -1584,8 +1654,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
 
     @objc private func addApplicationClicked() {
         let panel = NSOpenPanel()
-        panel.title = "Dodaj aplikację do listy"
-        panel.prompt = "Dodaj"
+        panel.title = "Add an application to the list"
+        panel.prompt = "Add"
         panel.allowedFileTypes = ["app"]
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -1598,7 +1668,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             for url in panel.urls {
                 let path = url.standardizedFileURL.path
                 guard url.pathExtension.lowercased() == "app", Bundle(url: url)?.executableURL != nil else {
-                    self.showStatus("Wybrany plik nie jest aplikacją macOS.", error: true)
+                    self.showStatus("The selected file is not a macOS application.", error: true)
                     continue
                 }
                 if let index = self.launcherEntries.firstIndex(where: { $0.kind == .application && $0.value == path }) {
@@ -1642,12 +1712,12 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         let url = URL(fileURLWithPath: entry.value)
         let name = FileManager.default.displayName(atPath: url.path)
         guard FileManager.default.fileExists(atPath: url.path) else {
-            showStatus("Nie znaleziono aplikacji \(name). Usuń wpis i dodaj jej aktualną lokalizację.", error: true)
+            showStatus("Application \(name) was not found. Remove the entry and add its current location.", error: true)
             return
         }
         openingApplication = true
         updateControls()
-        showStatus("Otwieranie \(name)…")
+        showStatus("Opening \(name)…")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
@@ -1656,9 +1726,9 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                 self.openingApplication = false
                 self.updateControls()
                 if let error = error {
-                    self.showStatus("Nie udało się otworzyć \(name): \(error.localizedDescription)", error: true)
+                    self.showStatus("Could not open \(name): \(error.localizedDescription)", error: true)
                 } else {
-                    self.showStatus("Otwarto \(name).")
+                    self.showStatus("Opened \(name).")
                     self.refresh(keepingStatus: true)
                 }
             }
@@ -1680,8 +1750,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             guard configurations.indices.contains(row) else { return nil }
             let configuration = configurations[row]
             let count = configurationSessions[configuration.id]?.count ?? 0
-            text = key == "name" ? configuration.name : "Przypisane okna: \(count) · " + configuration.items.map {
-                "\($0.launcher.displayName) → \($0.monitorPosition) (\($0.mode == .maximized ? "max" : "normalne"))"
+            text = key == "name" ? configuration.name : "Assigned windows: \(count) · " + configuration.items.map {
+                "\($0.launcher.displayName) → \($0.monitorPosition) (\($0.mode == .maximized ? "max" : "normal"))"
             }.joined(separator: "; ")
         } else if tableView === applicationsTable {
             guard launcherEntries.indices.contains(row) else { return nil }
@@ -1694,15 +1764,15 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             case "application": text = item.application
             case "id": text = String(item.windowId)
             case "pid": text = String(item.pid)
-            case "title": text = item.title ?? "(niedostępny)"
+            case "title": text = item.title ?? "(unavailable)"
             case "minimized": text = model.minimizationLabel(for: item)
-            case "monitor": text = item.monitor?.name ?? "(brak)"
+            case "monitor": text = item.monitor?.name ?? "(none)"
             case "monitorId": text = item.monitor.map { String($0.id) } ?? "—"
             case "x": text = String(item.bounds.x)
             case "y": text = String(item.bounds.y)
             case "width": text = String(item.bounds.width)
             case "height": text = String(item.bounds.height)
-            default: text = item.isOnScreen ? "tak" : "nie"
+            default: text = item.isOnScreen ? "yes" : "no"
             }
         }
         let identifier = NSUserInterfaceItemIdentifier("cell")
