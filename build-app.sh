@@ -21,6 +21,8 @@ swiftc -swift-version 5 -D WINDOW_MOVER_APP \
     "$BUILD_DIR/main.swift" \
     "$PROJECT_DIR/app/WindowModel.swift" \
     "$PROJECT_DIR/app/WindowActions.swift" \
+    "$PROJECT_DIR/app/ConfigurationEditor.swift" \
+    "$PROJECT_DIR/app/ConfigurationRunner.swift" \
     "$PROJECT_DIR/app/WindowMoverApp.swift" \
     -o "$APP_DIR/Contents/MacOS/WindowMover"
 plutil -lint "$APP_DIR/Contents/Info.plist"

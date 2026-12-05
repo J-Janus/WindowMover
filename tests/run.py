@@ -58,6 +58,7 @@ with tempfile.TemporaryDirectory(prefix="terminator-tests-") as folder:
     fixture_source = temp / "checks.swift"
     fixture_source.write_text(source + (ROOT / "app" / "WindowModel.swift").read_text()
                               + (ROOT / "app" / "WindowActions.swift").read_text()
+                              + (ROOT / "app" / "ConfigurationRunner.swift").read_text()
                               + (ROOT / "tests" / "window-actions.swift").read_text()
                               + (ROOT / "tests" / "scenarios.swift").read_text())
     fixture_executable = temp / "checks"

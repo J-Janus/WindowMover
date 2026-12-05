@@ -97,6 +97,31 @@ enum CloseRequestResult {
     case submitted, closed, unconfirmed
 }
 
+func closeConfigurationWindowKeys(_ keys: Set<WindowKey>, isPresent: (WindowKey) -> Bool?,
+                                  requestClose: (WindowKey) throws -> CloseRequestResult,
+                                  pause: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) })
+    -> (remaining: Set<WindowKey>, issues: [String]) {
+    var remaining = keys
+    var issues: [String] = []
+    for key in keys.sorted(by: { ($0.pid, $0.id) < ($1.pid, $1.id) }) {
+        do {
+            let present = isPresent(key)
+            if present == false { remaining.remove(key); continue }
+            guard present == true else {
+                throw ScriptError("Nie można potwierdzić tożsamości okna \(key.id).")
+            }
+            let result = try requestClose(key)
+            if result == .closed { remaining.remove(key) }
+            else {
+                pause(0.5)
+                if isPresent(key) == false { remaining.remove(key) }
+                else { issues.append("Okno \(key.id): sprawdź ewentualne pytanie o zapis zmian.") }
+            }
+        } catch { issues.append(String(describing: error)) }
+    }
+    return (remaining, issues)
+}
+
 func sendCloseRequest(press: () -> AXError, isWindowPresent: () -> Bool?,
                       now: () -> Double = { ProcessInfo.processInfo.systemUptime },
                       pause: (Double) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws -> CloseRequestResult {

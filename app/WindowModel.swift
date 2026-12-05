@@ -26,6 +26,78 @@ struct LauncherEntry: Codable {
     }
 }
 
+struct WindowConfiguration: Codable {
+    let id: UUID
+    var name: String
+    var items: [ConfigurationItem]
+
+    init(id: UUID = UUID(), name: String, items: [ConfigurationItem]) {
+        self.id = id
+        self.name = name
+        self.items = items
+    }
+}
+
+struct ConfigurationItem: Codable {
+    enum Mode: String, Codable { case normal, maximized }
+    let id: UUID
+    let launcher: LauncherEntry
+    let targetApplicationPath: String
+    let monitorPosition: Int
+    let mode: Mode
+    let titleContains: String
+
+    init(id: UUID = UUID(), launcher: LauncherEntry, targetApplicationPath: String,
+         monitorPosition: Int, mode: Mode, titleContains: String = "") {
+        self.id = id
+        self.launcher = launcher
+        self.targetApplicationPath = targetApplicationPath
+        self.monitorPosition = monitorPosition
+        self.mode = mode
+        self.titleContains = titleContains
+    }
+}
+
+func configurationLauncherChoices(_ available: [LauncherEntry], saved: LauncherEntry?) -> [LauncherEntry] {
+    guard let saved = saved, !available.contains(where: { $0.id == saved.id }) else { return available }
+    return available + [saved]
+}
+
+func configurationAssignmentIDsToKeep(previous: WindowConfiguration, updated: WindowConfiguration) -> Set<UUID> {
+    Set(updated.items.compactMap { item in
+        guard let old = previous.items.first(where: { $0.id == item.id }),
+              old.launcher.kind == item.launcher.kind, old.launcher.value == item.launcher.value,
+              old.targetApplicationPath == item.targetApplicationPath,
+              old.titleContains == item.titleContains else { return nil }
+        return item.id // Geometry changes preserve the same assigned window; target changes do not.
+    })
+}
+
+func configurationWindowCandidate(_ windows: [WindowInfo], before: Set<WindowKey>,
+                                  titleContains: String, allowExisting: Bool,
+                                  excluded: Set<WindowKey> = []) -> WindowInfo? {
+    let candidates = windows.filter {
+        !excluded.contains(WindowKey($0)) && (titleContains.isEmpty ||
+            ($0.title?.localizedCaseInsensitiveContains(titleContains) ?? false))
+    }
+    let newWindows = candidates.filter { !before.contains(WindowKey($0)) }
+    if newWindows.count == 1 { return newWindows[0] }
+    if newWindows.isEmpty, allowExisting, candidates.count == 1 { return candidates[0] }
+    return nil // Never pick an arbitrary window when several match.
+}
+
+func configurationFrame(on display: DisplayInfo, mode: ConfigurationItem.Mode) throws -> WindowBounds {
+    let area = display.workBounds
+    guard !area.isEmpty, !area.isNull, !area.isInfinite else {
+        throw ScriptError("Monitor nie ma dostępnego obszaru roboczego.")
+    }
+    let scale = mode == .maximized ? 1.0 : 0.7
+    let width = area.width * scale
+    let height = area.height * scale
+    return WindowBounds(x: area.midX - width / 2, y: area.midY - height / 2,
+                        width: width, height: height)
+}
+
 // Used only on the main thread. Multiple requests during one operation collapse into one refresh.
 struct PendingRefresh {
     private var keepingStatus: Bool?

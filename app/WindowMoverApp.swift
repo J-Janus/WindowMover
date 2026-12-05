@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-private enum TerminalTheme {
+enum TerminalTheme {
     static let background = NSColor(srgbRed: 0.045, green: 0.06, blue: 0.055, alpha: 1)
     static let panel = NSColor(srgbRed: 0.075, green: 0.095, blue: 0.085, alpha: 1)
     static let text = NSColor(srgbRed: 0.79, green: 0.87, blue: 0.81, alpha: 1)
@@ -258,7 +258,7 @@ private final class WindowActionPanel: NSPanel {
 }
 
 private final class KeyboardWindow: NSWindow {
-    var selectTable: ((Bool) -> Void)?
+    var selectTable: ((Int) -> Void)?
     var refreshWindows: (() -> Void)?
     var transferToMonitor: ((Int) -> Void)?
 
@@ -279,9 +279,9 @@ private final class KeyboardWindow: NSWindow {
         let isEditingText = (firstResponder as? NSTextView)?.isEditable == true
             || (firstResponder as? NSTextField)?.isEditable == true
         if modifiers.isEmpty, !isEditingText,
-           let digit = event.charactersIgnoringModifiers, digit == "1" || digit == "2",
+           let digit = event.charactersIgnoringModifiers, ["1", "2", "3"].contains(digit),
            let selectTable = selectTable {
-            if !event.isARepeat { selectTable(digit == "2") }
+            if !event.isARepeat { selectTable(Int(digit)!) }
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -290,7 +290,7 @@ private final class KeyboardWindow: NSWindow {
 
 private final class KeyboardTableView: NSTableView {
     var switchTable: (() -> Void)?
-    var selectTable: ((Bool) -> Void)?
+    var selectTable: ((Int) -> Void)?
     var confirmSelection: (() -> Void)?
     var closeSelection: (() -> Void)?
     var showActions: (() -> Void)?
@@ -306,8 +306,8 @@ private final class KeyboardTableView: NSTableView {
         // Consume them before NSTableView's incremental row search can use them.
         if modifiers.isEmpty, let digit = event.charactersIgnoringModifiers,
            ["1", "2", "3", "4", "5"].contains(digit) {
-            if !event.isARepeat, digit == "1" || digit == "2" {
-                selectTable?(digit == "2")
+            if !event.isARepeat, let position = Int(digit), (1...3).contains(position) {
+                selectTable?(position)
             }
             return
         }
@@ -338,6 +338,20 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     private var pendingTableReturn: (key: WindowKey, scrollOrigin: NSPoint)?
     private let table = KeyboardTableView()
     private let applicationsTable = KeyboardTableView()
+    private let configurationsTable = KeyboardTableView()
+    private let addConfigurationButton = NSButton(title: "Dodaj konfigurację…", target: nil, action: nil)
+    private let editConfigurationButton = NSButton(title: "Edytuj…", target: nil, action: nil)
+    private let runConfigurationButton = NSButton(title: "Uruchom", target: nil, action: nil)
+    private let closeConfigurationButton = NSButton(title: "Zamknij konfigurację", target: nil, action: nil)
+    private let removeConfigurationButton = NSButton(title: "Usuń", target: nil, action: nil)
+    private var configurations: [WindowConfiguration] = {
+        guard let data = UserDefaults.standard.data(forKey: "windowConfigurations") else { return [] }
+        return (try? JSONDecoder().decode([WindowConfiguration].self, from: data)) ?? []
+    }()
+    private let configurationRunner = ConfigurationRunner()
+    private var configurationSessions: [UUID: [UUID: ConfigurationAssignment]] = [:]
+    private var configurationRunning = false
+    private var pendingConfigurationReturn = false
     private let addApplicationButton = NSButton(title: "Dodaj aplikację…", target: nil, action: nil)
     private let addScriptButton = NSButton(title: "Dodaj skrypt…", target: nil, action: nil)
     private let openApplicationButton = NSButton(title: "Otwórz", target: nil, action: nil)
@@ -441,8 +455,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         let keyboardWindow = KeyboardWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 940),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        keyboardWindow.selectTable = { [weak self] applications in
-            self?.focusTable(applications: applications)
+        keyboardWindow.selectTable = { [weak self] position in
+            self?.focusTable(at: position)
         }
         keyboardWindow.refreshWindows = { [weak self] in self?.refreshClicked() }
         keyboardWindow.transferToMonitor = { [weak self] position in
@@ -452,7 +466,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         window.title = "WindowMover"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = TerminalTheme.background
-        window.minSize = NSSize(width: 940, height: 880)
+        window.minSize = NSSize(width: 940, height: 900)
         window.delegate = self
         window.center()
         let content = window.contentView!
@@ -568,7 +582,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         statusLabel.setAccessibilityLabel("Wynik operacji")
 
         let applicationsHeading = NSTextField(labelWithString: ">_ Aplikacje do uruchomienia")
-        let applicationsHint = NSTextField(labelWithString: "Dodaj aplikację lub skrypt, zaznacz wpis i kliknij Otwórz.")
+        let applicationsHint = NSTextField(wrappingLabelWithString: "Dodaj aplikację lub skrypt, zaznacz wpis i kliknij Otwórz.")
         for (id, title, width) in [("name", "Aplikacja / skrypt", CGFloat(240)), ("path", "Ścieżka / polecenie", CGFloat(700))] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             column.headerCell = TerminalHeaderCell(textCell: title)
@@ -600,16 +614,68 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             button.bezelStyle = .rounded
         }
         removeApplicationButton.toolTip = "Usuwa tylko zapisany wpis, bez kasowania plików z dysku."
-        let applicationsToolbar = NSStackView(views: [addApplicationButton, addScriptButton, openApplicationButton,
-                                                      spacer(), removeApplicationButton])
+        let addLauncherRow = NSStackView(views: [addApplicationButton, addScriptButton, spacer()])
+        addLauncherRow.spacing = 10
+        let applicationsToolbar = NSStackView(views: [openApplicationButton, spacer(), removeApplicationButton])
         applicationsToolbar.spacing = 10
+        let configurationsHeading = NSTextField(labelWithString: ">_ Konfiguracje")
+        let configurationsHint = NSTextField(wrappingLabelWithString: "Uruchom zestaw aplikacji na wybranych monitorach.")
+        for (id, title, width) in [("name", "Konfiguracja", CGFloat(180)), ("layout", "Układ / okna", CGFloat(400))] {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            column.headerCell = TerminalHeaderCell(textCell: title)
+            column.width = width
+            column.minWidth = 100
+            configurationsTable.addTableColumn(column)
+        }
+        configurationsTable.dataSource = self
+        configurationsTable.delegate = self
+        configurationsTable.backgroundColor = TerminalTheme.background
+        configurationsTable.gridStyleMask = [.solidHorizontalGridLineMask]
+        configurationsTable.gridColor = TerminalTheme.panel
+        configurationsTable.rowHeight = 28
+        configurationsTable.allowsMultipleSelection = false
+        configurationsTable.setAccessibilityLabel("Konfiguracje aplikacji")
+        let configurationsScroll = NSScrollView()
+        configurationsScroll.documentView = configurationsTable
+        configurationsScroll.hasVerticalScroller = true
+        configurationsScroll.hasHorizontalScroller = true
+        configurationsScroll.borderType = .lineBorder
+        configurationsScroll.backgroundColor = TerminalTheme.background
+        configurationsScroll.contentView.backgroundColor = TerminalTheme.background
+        for (button, action) in [(addConfigurationButton, #selector(addConfigurationClicked)),
+                                 (editConfigurationButton, #selector(editConfigurationClicked)),
+                                 (runConfigurationButton, #selector(runConfigurationClicked)),
+                                 (closeConfigurationButton, #selector(closeConfigurationClicked)),
+                                 (removeConfigurationButton, #selector(removeConfigurationClicked))] {
+            button.target = self
+            button.action = action
+            button.bezelStyle = .rounded
+        }
+        let configurationEditRow = NSStackView(views: [addConfigurationButton, editConfigurationButton, spacer()])
+        configurationEditRow.spacing = 8
+        let configurationRunRow = NSStackView(views: [runConfigurationButton, closeConfigurationButton, spacer(), removeConfigurationButton])
+        configurationRunRow.spacing = 8
+        let launcherSection = NSStackView(views: [applicationsHeading, applicationsHint, applicationsScroll,
+                                                  addLauncherRow, applicationsToolbar])
+        let configurationSection = NSStackView(views: [configurationsHeading, configurationsHint, configurationsScroll,
+                                                       configurationEditRow, configurationRunRow])
+        for section in [launcherSection, configurationSection] {
+            section.orientation = .vertical
+            section.alignment = .leading
+            section.spacing = 8
+            for child in section.arrangedSubviews { child.widthAnchor.constraint(equalTo: section.widthAnchor).isActive = true }
+        }
+        let lowerTables = NSStackView(views: [launcherSection, configurationSection])
+        lowerTables.orientation = .horizontal
+        lowerTables.alignment = .top
+        lowerTables.distribution = .fillEqually
+        lowerTables.spacing = 16
+        configurationsScroll.heightAnchor.constraint(equalToConstant: 110).isActive = true
         let root = NSStackView(views: [headingStack, permissionRow, captureLabel, toolbar, scroll,
-                                      selectionLabel, positionRow, monitorRow, hint,
-                                      applicationsHeading, applicationsHint, applicationsScroll,
-                                      applicationsToolbar, statusLabel])
+                                      selectionLabel, positionRow, monitorRow, hint, lowerTables, statusLabel])
         root.orientation = .vertical
         root.alignment = .leading
-        root.spacing = 10
+        root.spacing = 8
         root.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(root)
         NSLayoutConstraint.activate([
@@ -617,14 +683,14 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
             root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             root.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
             root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -22),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
             applicationsScroll.heightAnchor.constraint(equalToConstant: 110),
             statusLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
             progress.widthAnchor.constraint(equalToConstant: 16),
             progress.heightAnchor.constraint(equalToConstant: 16)
         ])
         for view in [permissionRow, captureLabel, toolbar, scroll, selectionLabel, positionRow, monitorRow, hint,
-                     applicationsHeading, applicationsHint, applicationsScroll, applicationsToolbar, statusLabel] {
+                     lowerTables, statusLabel] {
             view.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         }
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -633,6 +699,8 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         heading.font = .monospacedSystemFont(ofSize: 24, weight: .semibold)
         heading.textColor = TerminalTheme.accent
         applicationsHeading.textColor = TerminalTheme.accent
+        configurationsHeading.textColor = TerminalTheme.accent
+        configurationsHint.textColor = TerminalTheme.muted
         applicationsHint.textColor = TerminalTheme.muted
         selectionLabel.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
         selectionLabel.textColor = TerminalTheme.accent
@@ -642,21 +710,36 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         closeButton.contentTintColor = TerminalTheme.error
         table.closeSelection = { [weak self] in self?.closeClicked() }
         table.switchTable = { [weak self] in self?.focusTable(applications: true) }
-        applicationsTable.switchTable = { [weak self] in self?.focusTable(applications: false) }
-        for keyboardTable in [table, applicationsTable] {
-            keyboardTable.selectTable = { [weak self] applications in
-                self?.focusTable(applications: applications)
+        applicationsTable.switchTable = { [weak self] in self?.focusTable(at: 3) }
+        configurationsTable.switchTable = { [weak self] in self?.focusTable(applications: false) }
+        for keyboardTable in [table, applicationsTable, configurationsTable] {
+            keyboardTable.selectTable = { [weak self] position in
+                self?.focusTable(at: position)
             }
         }
         table.confirmSelection = { [weak self] in self?.focusSelectedWindow() }
         applicationsTable.confirmSelection = { [weak self] in self?.openApplicationClicked() }
+        configurationsTable.confirmSelection = { [weak self] in self?.runConfigurationClicked() }
+        configurationsTable.toolTip = "3: konfiguracje. Spacja: okna. Enter: uruchom konfigurację."
         table.showActions = { [weak self] in self?.showWindowActions() }
         table.toolTip = "1: przejdź do okien. 2 lub spacja: przejdź do aplikacji. Enter: pokaż wybrane okno i przywróć je, jeśli jest zminimalizowane. Shift+Enter: wybierz akcję. Delete: zamknij wybrane okno po potwierdzeniu."
-        applicationsTable.toolTip = "2: przejdź do aplikacji. 1 lub spacja: przejdź do okien. Enter: otwórz wybraną aplikację."
+        applicationsTable.toolTip = "2: aplikacje. 3 lub spacja: konfiguracje. 1: okna. Enter: otwórz wybrany wpis."
         updateControls()
     }
 
+    private func focusTable(at position: Int) {
+        pendingConfigurationReturn = false
+        guard position == 3 else { focusTable(applications: position == 2); return }
+        pendingTableReturn = nil
+        guard window.makeFirstResponder(configurationsTable) else { return }
+        if configurationsTable.selectedRow < 0, !configurations.isEmpty {
+            configurationsTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        }
+        if configurationsTable.selectedRow >= 0 { configurationsTable.scrollRowToVisible(configurationsTable.selectedRow) }
+    }
+
     private func focusTable(applications: Bool) {
+        pendingConfigurationReturn = false
         pendingTableReturn = nil
         let destination = applications ? applicationsTable : table
         guard window.makeFirstResponder(destination) else { return }
@@ -852,9 +935,25 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
 
     private func updateControls() {
         let hasApplication = launcherEntries.indices.contains(applicationsTable.selectedRow)
-        openApplicationButton.isEnabled = hasApplication && !openingApplication
+        openApplicationButton.isEnabled = hasApplication && !openingApplication && !configurationRunning
             && !runningScripts.contains(launcherEntries[applicationsTable.selectedRow].id)
-        removeApplicationButton.isEnabled = hasApplication
+        removeApplicationButton.isEnabled = hasApplication && !configurationRunning
+        addApplicationButton.isEnabled = !configurationRunning
+        addScriptButton.isEnabled = !configurationRunning
+        applicationsTable.isEnabled = !configurationRunning
+        let selectedConfiguration = configurations.indices.contains(configurationsTable.selectedRow)
+            ? configurations[configurationsTable.selectedRow] : nil
+        let assignedCount = selectedConfiguration.flatMap { configurationSessions[$0.id]?.count } ?? 0
+        let configurationReady = !busy && !configurationRunning
+        addConfigurationButton.isEnabled = !configurationRunning && !launcherEntries.isEmpty
+        editConfigurationButton.isEnabled = !configurationRunning && selectedConfiguration != nil
+        editConfigurationButton.toolTip = "Edytuj pozycje i układ wybranej konfiguracji."
+        runConfigurationButton.isEnabled = configurationReady && trusted && selectedConfiguration != nil
+            && !openingApplication && runningScripts.isEmpty
+        closeConfigurationButton.isEnabled = configurationReady && trusted && assignedCount > 0
+        removeConfigurationButton.isEnabled = !configurationRunning && selectedConfiguration != nil
+        removeConfigurationButton.toolTip = "Usuń definicję konfiguracji. Jej otwarte okna pozostają otwarte."
+        configurationsTable.isEnabled = !configurationRunning
         let hasSelection = model.selectedWindow != nil
         refreshButton.isEnabled = !busy
         filterMenuItem.isEnabled = !busy
@@ -1005,6 +1104,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
                     self.refresh(keepingStatus: keepingStatus)
                 } else {
                     self.restorePendingTableFocus()
+                    self.restorePendingConfigurationFocus()
                 }
             }
         }
@@ -1281,6 +1381,146 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
         }
     }
 
+    private var selectedConfiguration: WindowConfiguration? {
+        let index = configurationsTable.selectedRow
+        return configurations.indices.contains(index) ? configurations[index] : nil
+    }
+
+    private func saveConfigurations() {
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(configurations), forKey: "windowConfigurations")
+        } catch { showStatus("Nie udało się zapisać konfiguracji: \(error.localizedDescription)", error: true) }
+    }
+
+    @objc private func addConfigurationClicked() { editConfiguration(nil) }
+    @objc private func editConfigurationClicked() {
+        guard let configuration = selectedConfiguration else { return }
+        editConfiguration(configuration)
+    }
+
+    private func editConfiguration(_ configuration: WindowConfiguration?) {
+        guard !configurationRunning, window.attachedSheet == nil,
+              configuration != nil || !launcherEntries.isEmpty else { return }
+        let editor = ConfigurationEditorView(launchers: launcherEntries, displays: connectedDisplays(), configuration: configuration)
+        let alert = NSAlert()
+        alert.messageText = configuration == nil ? "Dodaj konfigurację" : "Edytuj konfigurację"
+        alert.informativeText = "Każda pozycja przypisuje jedno okno do monitora i trybu wielkości."
+        alert.accessoryView = editor
+        let save = alert.addButton(withTitle: "Zapisz")
+        save.isEnabled = editor.configuration != nil
+        alert.addButton(withTitle: "Anuluj").keyEquivalent = "\u{1b}"
+        editor.validityChanged = { [weak save] valid in save?.isEnabled = valid }
+        alert.window.appearance = NSAppearance(named: .darkAqua)
+        alert.window.initialFirstResponder = editor.nameField
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self = self, response == .alertFirstButtonReturn, let updated = editor.configuration else { return }
+            let index: Int
+            if let existing = self.configurations.firstIndex(where: { $0.id == updated.id }) {
+                let keep = configurationAssignmentIDsToKeep(previous: self.configurations[existing], updated: updated)
+                self.configurationSessions[updated.id] = (self.configurationSessions[updated.id] ?? [:])
+                    .filter { keep.contains($0.key) }
+                self.configurations[existing] = updated
+                index = existing
+            } else {
+                self.configurations.append(updated)
+                index = self.configurations.count - 1
+            }
+            self.saveConfigurations()
+            self.configurationsTable.reloadData()
+            self.configurationsTable.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            self.configurationsTable.scrollRowToVisible(index)
+            self.updateControls()
+            self.pendingConfigurationReturn = true
+            self.restorePendingConfigurationFocus()
+        }
+    }
+
+    @objc private func removeConfigurationClicked() {
+        guard !configurationRunning, let configuration = selectedConfiguration else { return }
+        let index = configurationsTable.selectedRow
+        configurations.remove(at: index)
+        configurationSessions.removeValue(forKey: configuration.id)
+        saveConfigurations()
+        configurationsTable.reloadData()
+        if !configurations.isEmpty {
+            configurationsTable.selectRowIndexes(IndexSet(integer: min(index, configurations.count - 1)), byExtendingSelection: false)
+        }
+        updateControls()
+        showStatus("Usunięto konfigurację \(configuration.name). Jej otwarte okna pozostają otwarte.")
+    }
+
+    @objc private func runConfigurationClicked() {
+        guard !busy, !configurationRunning, !openingApplication, runningScripts.isEmpty,
+              window.attachedSheet == nil, let configuration = selectedConfiguration else { return }
+        updatePermissions()
+        guard trusted else { showStatus("Włącz Dostępność dla WindowMover, aby ustawiać okna konfiguracji.", error: true); return }
+        let displays = connectedDisplays()
+        let reserved = Set(configurationSessions.filter { $0.key != configuration.id }
+            .flatMap { $0.value.values.map { WindowKey($0.window) } })
+        configurationRunning = true
+        busy = true
+        updateControls()
+        showStatus("Uruchamianie konfiguracji \(configuration.name)…")
+        configurationRunner.run(configuration, displays: displays, existing: configurationSessions[configuration.id] ?? [:],
+                                excluded: reserved, progress: { [weak self] text in self?.showStatus(text) }) { [weak self] result in
+            self?.finishConfiguration(configuration, outcome: result)
+        }
+    }
+
+    @objc private func closeConfigurationClicked() {
+        guard !busy, !configurationRunning, window.attachedSheet == nil,
+              let configuration = selectedConfiguration,
+              let assignments = configurationSessions[configuration.id], !assignments.isEmpty else { return }
+        updatePermissions()
+        guard trusted else { showStatus("Włącz Dostępność dla WindowMover, aby zamykać okna konfiguracji.", error: true); return }
+        configurationRunning = true
+        busy = true
+        updateControls()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Zamknąć okna konfiguracji „\(configuration.name)” ?"
+        alert.informativeText = "Dotyczy tylko \(assignments.count) przypisanych okien. Na pytania aplikacji o zapis zmian odpowiedz w ich oknach dialogowych."
+        let yes = alert.addButton(withTitle: "Tak")
+        yes.keyEquivalent = "\r"
+        alert.addButton(withTitle: "Nie").keyEquivalent = "\u{1b}"
+        alert.window.appearance = NSAppearance(named: .darkAqua)
+        alert.window.initialFirstResponder = yes
+        alert.window.defaultButtonCell = yes.cell as? NSButtonCell
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self = self else { return }
+            if response == .alertFirstButtonReturn {
+                self.showStatus("Zamykanie okien konfiguracji \(configuration.name)…")
+                self.configurationRunner.close(configuration, assignments: assignments) { [weak self] result in
+                    self?.finishConfiguration(configuration, outcome: result)
+                }
+            } else {
+                self.configurationRunning = false
+                self.busy = false
+                self.pendingConfigurationReturn = true
+                self.refresh(keepingStatus: self.pendingRefresh.take() ?? true)
+            }
+        }
+    }
+
+    private func finishConfiguration(_ configuration: WindowConfiguration, outcome: ConfigurationOutcome) {
+        configurationSessions[configuration.id] = outcome.assignments
+        configurationRunning = false
+        configurationsTable.reloadData()
+        showStatus(outcome.message, error: outcome.error)
+        pendingConfigurationReturn = true
+        finishAction()
+    }
+
+    private func restorePendingConfigurationFocus() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.pendingConfigurationReturn, !self.busy, NSApp.isActive,
+                  self.window.attachedSheet == nil, self.actionPanel == nil else { return }
+            self.pendingConfigurationReturn = false
+            self.window.makeKeyAndOrderFront(nil)
+            self.window.makeFirstResponder(self.configurationsTable)
+        }
+    }
+
     private func saveLauncherEntries() {
         do {
             let data = try JSONEncoder().encode(launcherEntries)
@@ -1426,7 +1666,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView === applicationsTable ? launcherEntries.count : rows.count
+        tableView === applicationsTable ? launcherEntries.count : (tableView === configurationsTable ? configurations.count : rows.count)
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -1436,7 +1676,14 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let key = tableColumn?.identifier.rawValue else { return nil }
         let text: String
-        if tableView === applicationsTable {
+        if tableView === configurationsTable {
+            guard configurations.indices.contains(row) else { return nil }
+            let configuration = configurations[row]
+            let count = configurationSessions[configuration.id]?.count ?? 0
+            text = key == "name" ? configuration.name : "Przypisane okna: \(count) · " + configuration.items.map {
+                "\($0.launcher.displayName) → \($0.monitorPosition) (\($0.mode == .maximized ? "max" : "normalne"))"
+            }.joined(separator: "; ")
+        } else if tableView === applicationsTable {
             guard launcherEntries.indices.contains(row) else { return nil }
             let entry = launcherEntries[row]
             text = key == "name" ? entry.displayName : entry.value
@@ -1484,7 +1731,7 @@ final class WindowMoverController: NSObject, NSApplicationDelegate, NSTableViewD
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if notification.object as? NSTableView === applicationsTable {
+        if notification.object as? NSTableView === applicationsTable || notification.object as? NSTableView === configurationsTable {
             updateControls()
             return
         }

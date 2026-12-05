@@ -289,3 +289,108 @@ let finderScript = try runLauncherScript("case :$PATH: in *:/usr/local/bin:*) pr
                                         environment: ["PATH": "/usr/bin:/bin"])
 assert(finderScript.exitCode == 0 && finderScript.output == "found")
 diagnostic("PASS: script PATH from Finder, standard CLI directories, inherited environment and custom PATH precedence")
+
+let configurationNormal = try configurationFrame(on: actionDisplays[1], mode: .normal)
+let configurationMaximum = try configurationFrame(on: actionDisplays[1], mode: .maximized)
+assert(abs(configurationNormal.width - actionDisplays[1].workBounds.width * 0.7) < 0.001)
+assert(abs(configurationNormal.height - actionDisplays[1].workBounds.height * 0.7) < 0.001)
+assert(abs(configurationNormal.x + configurationNormal.width / 2 - actionDisplays[1].workBounds.midX) < 0.001)
+assert(configurationMaximum.x == actionDisplays[1].workBounds.minX)
+assert(configurationMaximum.y == actionDisplays[1].workBounds.minY)
+assert(configurationMaximum.width == actionDisplays[1].workBounds.width)
+let layoutItem = ConfigurationItem(launcher: savedScript,
+    targetApplicationPath: "/Applications/Visual Studio Code.app", monitorPosition: 2, mode: .normal, titleContains: "addon_wow")
+let workspaceConfiguration = WindowConfiguration(name: "Praca", items: [layoutItem])
+let storedConfiguration = try JSONDecoder().decode(WindowConfiguration.self, from: JSONEncoder().encode(workspaceConfiguration))
+assert(storedConfiguration.id == workspaceConfiguration.id && storedConfiguration.items[0].id == layoutItem.id)
+assert(storedConfiguration.items[0].monitorPosition == 2 && storedConfiguration.items[0].titleContains == "addon_wow")
+assert(storedConfiguration.items[0].launcher.value == savedScript.value)
+func layoutWindow(_ id: UInt32, pid: Int32 = 123, title: String = "addon_wow") -> WindowInfo {
+    WindowInfo(windowId: id, application: "Code", pid: pid, title: title,
+               bounds: normalFrame, isOnScreen: true, monitor: nil)
+}
+let oldLayoutWindow = layoutWindow(800)
+let newLayoutWindow = layoutWindow(801)
+let layoutBefore = Set([WindowKey(oldLayoutWindow)])
+assert(configurationWindowCandidate([oldLayoutWindow, newLayoutWindow], before: layoutBefore,
+    titleContains: "addon_wow", allowExisting: false)?.windowId == 801)
+assert(configurationWindowCandidate([oldLayoutWindow], before: layoutBefore,
+    titleContains: "ADDON_WOW", allowExisting: false) == nil)
+assert(configurationWindowCandidate([oldLayoutWindow], before: layoutBefore,
+    titleContains: "ADDON_WOW", allowExisting: true)?.windowId == 800)
+assert(configurationWindowCandidate([oldLayoutWindow, newLayoutWindow], before: [],
+    titleContains: "", allowExisting: true) == nil)
+assert(configurationWindowCandidate([oldLayoutWindow], before: [], titleContains: "other folder", allowExisting: true) == nil)
+assert(configurationWindowCandidate([oldLayoutWindow], before: [], titleContains: "", allowExisting: true,
+    excluded: [WindowKey(oldLayoutWindow)]) == nil)
+let assignedKey = WindowKey(oldLayoutWindow)
+let unrelatedKey = WindowKey(layoutWindow(999))
+var closeConfigurationCalls: [WindowKey] = []
+let scopedClose = closeConfigurationWindowKeys([assignedKey], isPresent: { _ in true }, requestClose: {
+    closeConfigurationCalls.append($0)
+    return .closed
+}, pause: { _ in })
+assert(scopedClose.remaining.isEmpty && scopedClose.issues.isEmpty)
+assert(closeConfigurationCalls == [assignedKey] && !closeConfigurationCalls.contains(unrelatedKey))
+let ambiguousClose = closeConfigurationWindowKeys([assignedKey], isPresent: { _ in nil }, requestClose: { _ in
+    fatalError("An unverified window must never receive close")
+}, pause: { _ in })
+assert(ambiguousClose.remaining == [assignedKey] && ambiguousClose.issues.count == 1)
+let alreadyClosed = closeConfigurationWindowKeys([assignedKey], isPresent: { _ in false }, requestClose: { _ in
+    fatalError("A disappeared window must not receive close")
+}, pause: { _ in })
+assert(alreadyClosed.remaining.isEmpty)
+let waitingForSave = closeConfigurationWindowKeys([assignedKey], isPresent: { _ in true }, requestClose: { _ in .submitted }, pause: { _ in })
+assert(waitingForSave.remaining == [assignedKey] && !waitingForSave.issues.isEmpty)
+diagnostic("PASS: configuration persistence, normal/maximized layout, unique window matching, reserved windows, scoped close, save dialogs and unknown identity")
+
+let preflightRunner = ConfigurationRunner()
+var preflightOutcome: ConfigurationOutcome?
+preflightRunner.run(workspaceConfiguration, displays: [actionDisplays[0]], existing: [:], excluded: [],
+    progress: { _ in fatalError("A missing monitor must be rejected before starting any item") },
+    completion: { preflightOutcome = $0 })
+let preflightDeadline = Date(timeIntervalSinceNow: 3)
+while preflightOutcome == nil && Date() < preflightDeadline {
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+}
+assert(preflightOutcome?.error == true && preflightOutcome?.assignments.isEmpty == true)
+assert(preflightOutcome?.message.contains("Brak monitora na pozycji 2") == true)
+let invalidTargetItem = ConfigurationItem(launcher: savedScript, targetApplicationPath: "/does-not-exist.app",
+                                          monitorPosition: 1, mode: .normal)
+preflightOutcome = nil
+preflightRunner.run(WindowConfiguration(name: "Brak aplikacji", items: [invalidTargetItem]),
+    displays: [actionDisplays[0]], existing: [:], excluded: [],
+    progress: { _ in fatalError("An invalid target app must be rejected before executing scripts") },
+    completion: { preflightOutcome = $0 })
+let targetDeadline = Date(timeIntervalSinceNow: 3)
+while preflightOutcome == nil && Date() < targetDeadline {
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+}
+assert(preflightOutcome?.error == true && preflightOutcome?.message.contains("Nie znaleziono aplikacji docelowej") == true)
+diagnostic("PASS: configuration preflight rejects missing monitors and invalid target applications before any launch")
+
+let sameNameScriptA = LauncherEntry(kind: .script, name: "Projekt", value: "code /project-a")
+let sameNameScriptB = LauncherEntry(kind: .script, name: "Projekt", value: "code /project-b")
+let launcherChoices = configurationLauncherChoices([sameNameScriptA, sameNameScriptB], saved: nil)
+assert(launcherChoices.map(\.id) == [sameNameScriptA.id, sameNameScriptB.id])
+let savedChoice = configurationLauncherChoices([sameNameScriptA], saved: sameNameScriptB)
+assert(savedChoice.map(\.id) == [sameNameScriptA.id, sameNameScriptB.id])
+assert(configurationLauncherChoices([sameNameScriptA], saved: sameNameScriptA).count == 1)
+let changedGeometryItem = ConfigurationItem(id: layoutItem.id, launcher: layoutItem.launcher,
+    targetApplicationPath: layoutItem.targetApplicationPath, monitorPosition: 1, mode: .maximized,
+    titleContains: layoutItem.titleContains)
+let changedGeometryConfiguration = WindowConfiguration(id: workspaceConfiguration.id, name: "Nowa nazwa",
+                                                       items: [changedGeometryItem])
+assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration, updated: changedGeometryConfiguration) == [layoutItem.id])
+let changedCommandItem = ConfigurationItem(id: layoutItem.id, launcher: sameNameScriptA,
+    targetApplicationPath: layoutItem.targetApplicationPath, monitorPosition: 1, mode: .normal,
+    titleContains: layoutItem.titleContains)
+let changedCommandConfiguration = WindowConfiguration(id: workspaceConfiguration.id, name: "Praca", items: [changedCommandItem])
+assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration, updated: changedCommandConfiguration).isEmpty)
+let changedTitleItem = ConfigurationItem(id: layoutItem.id, launcher: layoutItem.launcher,
+    targetApplicationPath: layoutItem.targetApplicationPath, monitorPosition: 2, mode: .normal, titleContains: "other folder")
+assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration,
+    updated: WindowConfiguration(id: workspaceConfiguration.id, name: "Praca", items: [changedTitleItem])).isEmpty)
+assert(configurationAssignmentIDsToKeep(previous: workspaceConfiguration,
+    updated: WindowConfiguration(id: workspaceConfiguration.id, name: "Praca", items: [])).isEmpty)
+diagnostic("PASS: configuration launcher choices preserve duplicate names and saved entries; editing retains geometry assignments and detaches changed or removed targets")
